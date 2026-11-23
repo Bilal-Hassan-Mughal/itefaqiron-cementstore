@@ -74,6 +74,10 @@ export async function captureElementToCanvas(sourceEl) {
     backgroundColor: '#ffffff',
     boxSizing: 'border-box',
     padding: '24px',
+    display: 'block',
+    visibility: 'visible',
+    opacity: '1',
+    overflow: 'visible',
   });
 
   document.body.appendChild(clone);
@@ -149,9 +153,32 @@ export function whatsAppSuccessMessage(opened) {
   return 'Copied to clipboard! Open WhatsApp to send.';
 }
 
+function resolveCaptureElement(elementId, element) {
+  if (element) return element;
+  if (!elementId) return null;
+
+  const byId = document.getElementById(elementId);
+  if (!byId) return null;
+
+  const hidden =
+    byId.offsetParent === null
+    && (byId.offsetHeight === 0 || getComputedStyle(byId).display === 'none');
+
+  if (!hidden) return byId;
+
+  const nodes = document.querySelectorAll(`#${CSS.escape(elementId)}`);
+  for (const node of nodes) {
+    const st = getComputedStyle(node);
+    if (st.display === 'none' || st.visibility === 'hidden') continue;
+    if (node.offsetHeight > 0 && node.textContent?.trim()) return node;
+  }
+
+  return byId;
+}
+
 /** Capture DOM element by id/ref, copy PNG to clipboard, open WhatsApp Desktop. */
 export async function shareViaWhatsAppDesktop({ elementId, element, phone }) {
-  const sourceEl = element ?? (elementId ? document.getElementById(elementId) : null);
+  const sourceEl = resolveCaptureElement(elementId, element);
   if (!sourceEl) throw new Error('Preview not found');
 
   const canvas = await captureElementToCanvas(sourceEl);

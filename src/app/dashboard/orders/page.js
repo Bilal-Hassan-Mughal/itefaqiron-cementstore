@@ -2631,10 +2631,32 @@ function OrdersPageContent() {
   const handleSendWhatsApp = async (bill, elementId = 'receipt-preview') => {
     try {
       setIsSendingWhatsApp(true);
-      const { shareViaWhatsAppDesktop, whatsAppSuccessMessage } = await import('@/lib/whatsapp-local');
+      const {
+        shareViaWhatsAppDesktop,
+        whatsAppSuccessMessage,
+        resolveCustomerWhatsAppPhone,
+        formatCustomerPhoneDisplay,
+        formatWhatsAppPhone,
+      } = await import('@/lib/whatsapp-local');
+      let phone = resolveCustomerWhatsAppPhone(bill?.customer);
+      if (!phone) {
+        const manual = window.prompt(
+          'Customer phone is missing or invalid.\nEnter WhatsApp number (e.g. 0300-7560306):',
+          formatCustomerPhoneDisplay(bill?.customer) !== 'N/A' ? formatCustomerPhoneDisplay(bill?.customer) : ''
+        );
+        if (!manual?.trim()) {
+          showSnackbar('WhatsApp cancelled — phone number required', 'info');
+          return;
+        }
+        phone = formatWhatsAppPhone(manual) || resolveCustomerWhatsAppPhone({ cus_phone_no: manual });
+        if (!phone) {
+          showSnackbar('Invalid phone number. Use format 03XX-XXXXXXX', 'error');
+          return;
+        }
+      }
       const { opened } = await shareViaWhatsAppDesktop({
         elementId,
-        phone: bill?.customer?.cus_phone_no,
+        phone,
       });
       showSnackbar(`✅ ${whatsAppSuccessMessage(opened)}`, 'success');
     } catch (err) {
@@ -6269,7 +6291,7 @@ function OrdersPageContent() {
         </DialogTitle>
         <DialogContent sx={{ p: 0, bgcolor: 'white' }}>
           {selectedBill && (
-            <Box id="printable-invoice" sx={{ width: '100%', bgcolor: 'white', p: 2 }}>
+            <Box id="order-bill-dialog-printable" sx={{ width: '100%', bgcolor: 'white', p: 2 }}>
               {/* Company Header */}
               <Box sx={{ textAlign: 'center', pb: 1, mb: 1, borderBottom: '2px solid #000' }}>
                 <Typography sx={{
@@ -6542,7 +6564,7 @@ function OrdersPageContent() {
               bgcolor: '#25D366',
               '&:hover': { bgcolor: '#1ebe5d' }
             }}
-            onClick={() => handleSendWhatsApp(selectedBill, 'printable-invoice')}
+            onClick={() => handleSendWhatsApp(selectedBill, 'order-bill-dialog-printable')}
             disabled={isSendingWhatsApp || !selectedBill?.customer?.cus_phone_no}
             title={!selectedBill?.customer?.cus_phone_no ? 'No phone number on file' : 'Send receipt via WhatsApp'}
           >
@@ -7300,7 +7322,7 @@ function OrdersPageContent() {
       {/* Root Level A4 Printable Container */}
       {(() => {
         const activeBillData = currentBillData || selectedBill;
-        if (!activeBillData) return <Box id="printable-invoice" sx={{ display: 'none' }}></Box>;
+        if (!activeBillData) return <Box sx={{ display: 'none' }} aria-hidden />;
 
         return (
           <Box
