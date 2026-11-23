@@ -7112,38 +7112,31 @@ function SalesPageContent() {
                   <Box
                     sx={{
                       display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: 1.5,
-                      alignItems: 'flex-end',
+                      flexDirection: 'column',
+                      gap: 1.25,
                       pt: 0.25,
+                      width: '100%',
                     }}
                   >
-                    <Box sx={{ width: { xs: '100%', sm: 168 }, flexShrink: 0 }}>
+                    <Box sx={{ width: '100%' }}>
                       <Typography variant="caption" sx={{ display: 'block', mb: 0.75, fontWeight: 700, color: 'text.secondary', letterSpacing: 0.3 }}>
                         NOTES
                       </Typography>
                       <TextField
                         fullWidth
-                        multiline
-                        minRows={2}
-                        maxRows={3}
                         size="small"
                         value={paymentData.notes ?? ''}
                         onChange={(e) => handlePaymentDataChange('notes', e.target.value)}
                         onFocus={(e) => e.target.select()}
                         sx={{
                           bgcolor: 'white',
-                          '& .MuiInputBase-root': {
-                            alignItems: 'flex-start',
-                            minHeight: 56,
-                          },
+                          '& .MuiInputBase-root': { minHeight: 40 },
                           '& .MuiInputBase-input': {
-                            padding: '6px 8px',
+                            padding: '8px 10px',
                             fontWeight: 600,
                             fontSize: '0.875rem',
                             color: '#000000',
                             WebkitTextFillColor: '#000000 !important',
-                            lineHeight: 1.3,
                           },
                         }}
                         placeholder="Notes..."
@@ -7154,7 +7147,15 @@ function SalesPageContent() {
                       && isCustomerAccount(formSelectedCustomer, customerCategories)
                       && billType !== 'SALE_RETURN'
                       && billType !== 'QUOTATION' && (
-                      <>
+                      <Box
+                        sx={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 1.5,
+                          alignItems: 'flex-end',
+                          width: '100%',
+                        }}
+                      >
                         <Box
                           sx={{
                             flex: '1 1 200px',
@@ -7202,7 +7203,7 @@ function SalesPageContent() {
                             }))}
                           </Typography>
                         </Box>
-                      </>
+                      </Box>
                     )}
                   </Box>
                 </Box>
