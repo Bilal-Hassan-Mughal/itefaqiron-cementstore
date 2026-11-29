@@ -6,6 +6,10 @@ import { getNextId } from '@/lib/id-helper';
 import { initBranchScope, resolveUpdatedByUserId } from '@/lib/branch-server';
 import { rejectIfDayClosed } from '@/lib/day-end-guard';
 import { logActivity, AUDIT_ACTIONS, AUDIT_MODULES } from '@/lib/audit-logger';
+import {
+  assertExplicitBankAccountForPayment,
+  resolveExplicitBankAccountId,
+} from '@/lib/bank-payment-validation';
 
 export const dynamic = 'force-dynamic';
 
@@ -204,10 +208,8 @@ async function postReturnTransportLedger(tx, {
 }
 
 /**
- * Customer sale-return bill lines (mirror sale bill on customer, separate transport account).
- * - Credit gross product total (reverse of sale bill debit on products)
- * - Debit delivery / labour / discount withheld from cash refund
- * Net on customer: -(computedTotal - deductions) = -grandTotal
+ * Customer sale-return bill — one ledger line on the customer account (transport stays on transporter).
+ * Credit net return = product total − delivery / labour / discount (same net as grandTotal).
  */
 async function createCustomerSaleReturnBillEntries(tx, {
   cus_id,
@@ -226,16 +228,28 @@ async function createCustomerSaleReturnBillEntries(tx, {
   const labour = parseFloat(labourChargesAmount || 0);
   const discount = parseFloat(discountAmount || 0);
   const deductions = shipping + labour + discount;
+  const netAmount = Number((productTotal - deductions).toFixed(2));
 
-  if (productTotal > 0) {
+  if (netAmount === 0) {
+    return running;
+  }
+
+  const notes = [];
+  if (productTotal > 0) notes.push(`Products: ${productTotal}`);
+  if (shipping > 0) notes.push(`Delivery withheld: ${shipping}`);
+  if (labour > 0) notes.push(`Labour withheld: ${labour}`);
+  if (discount > 0) notes.push(`Discount withheld: ${discount}`);
+  const detailSuffix = notes.length > 0 ? ` — ${notes.join('; ')}` : '';
+
+  if (netAmount > 0) {
     const billEntry = createLedgerEntry({
       cus_id,
       opening_balance: running,
       debit_amount: 0,
-      credit_amount: productTotal,
+      credit_amount: netAmount,
       bill_no: billNo,
       trnx_type: 'CREDIT',
-      details: 'Sale Return Bill - SALE_RETURN - Customer Account (Credit)',
+      details: `Sale Return Bill - SALE_RETURN - Customer Account (Credit)${detailSuffix}`,
       payments: 0,
       updated_by: validatedUpdatedBy,
       ledger_type: 'Sale Return',
@@ -245,30 +259,25 @@ async function createCustomerSaleReturnBillEntries(tx, {
       data: { l_id: l_id_bill, ...billEntry },
     });
     running = billEntry.closing_balance;
-  }
-
-  if (deductions > 0) {
-    const parts = [];
-    if (shipping > 0) parts.push(`Delivery: ${shipping}`);
-    if (labour > 0) parts.push(`Labour: ${labour}`);
-    if (discount > 0) parts.push(`Discount: ${discount}`);
-    const deductEntry = createLedgerEntry({
+  } else {
+    const absNet = Math.abs(netAmount);
+    const billEntry = createLedgerEntry({
       cus_id,
       opening_balance: running,
-      debit_amount: deductions,
+      debit_amount: absNet,
       credit_amount: 0,
       bill_no: billNo,
       trnx_type: 'DEBIT',
-      details: `Sale Return - ${parts.join(', ')} (Debit)`,
+      details: `Sale Return Bill - SALE_RETURN - Customer Account (Debit)${detailSuffix}`,
       payments: 0,
       updated_by: validatedUpdatedBy,
       ledger_type: 'Sale Return',
     });
-    const l_id_ded = await getNextId('ledger', 'l_id', tx);
+    const l_id_bill = await getNextId('ledger', 'l_id', tx);
     await tx.ledger.create({
-      data: { l_id: l_id_ded, ...deductEntry },
+      data: { l_id: l_id_bill, ...billEntry },
     });
-    running = deductEntry.closing_balance;
+    running = billEntry.closing_balance;
   }
 
   return running;
@@ -792,6 +801,18 @@ export async function POST(request) {
     const cashRefund = parseFloat(cash_return || 0);
     const bankRefund = parseFloat(bank_return || 0);
 
+    if (bankRefund > 0) {
+      try {
+        const explicitBankId = resolveExplicitBankAccountId({ bank_account_id, debit_account_id });
+        await assertExplicitBankAccountForPayment(prisma, bankRefund, explicitBankId);
+      } catch (bankValErr) {
+        return NextResponse.json(
+          { error: bankValErr.message || 'Select a bank account for the bank payment.' },
+          { status: bankValErr.status || 400 }
+        );
+      }
+    }
+
     console.log('📥 Sale Return Request Received:', {
       sale_id,
       cus_id,
@@ -1003,27 +1024,15 @@ export async function POST(request) {
 
         // Entry 3: BANK Account Deduction if bank_return > 0
         if (bankRefund > 0) {
-          // If bank_account_id provided from frontend, use it directly (priority)
-          // Otherwise try to find bank account from special accounts
-          let bankAccount = null;
-
-          if (bank_account_id) {
-            console.log('🔍 Looking up bank account by ID:', bank_account_id);
-            bankAccount = await tx.customer.findUnique({
-              where: { cus_id: parseInt(bank_account_id) }
-            });
-            if (bankAccount) {
-              console.log('✅ Found bank account by ID:', { id: bank_account_id, name: bankAccount.cus_name });
-            }
-          }
-
-          // Fallback to special accounts if not found by ID
+          const explicitBankId = resolveExplicitBankAccountId({ bank_account_id, debit_account_id });
+          const bankAccount = await tx.customer.findUnique({
+            where: { cus_id: explicitBankId },
+          });
           if (!bankAccount) {
-            console.log('📍 Falling back to special accounts for bank account');
-            bankAccount = specialAccounts.bank;
+            throw new Error('Selected bank account was not found. Reselect the bank.');
           }
 
-          if (bankAccount) {
+          {
             affectedCusIds.push(bankAccount.cus_id);
 
             // Ledger entry: Bank account DEBIT (money going out reduces bank balance)
@@ -1076,8 +1085,6 @@ export async function POST(request) {
               }
             });
             console.log('✅ CUSTOMER: Balance updated after BANK refund:', { customerAfterBank, bankRefund });
-          } else {
-            console.log('❌ Bank account not found - checked both bank_account_id and specialAccounts:', { bank_account_id, specialAccounts });
           }
         } else {
           console.log('⚠️ Bank refund is 0:', { bankRefund });
@@ -1216,6 +1223,18 @@ export async function PUT(request) {
     const refundAmount = parseFloat(payment || 0);
     const cashRefund = parseFloat(cash_return || 0);
     const bankRefund = parseFloat(bank_return || 0);
+
+    if (bankRefund > 0) {
+      try {
+        const explicitBankId = resolveExplicitBankAccountId({ bank_account_id, debit_account_id });
+        await assertExplicitBankAccountForPayment(prisma, bankRefund, explicitBankId);
+      } catch (bankValErr) {
+        return NextResponse.json(
+          { error: bankValErr.message || 'Select a bank account for the bank payment.' },
+          { status: bankValErr.status || 400 }
+        );
+      }
+    }
 
     const parsedSaleIdPut = (sale_id && typeof sale_id === 'string' && !sale_id.startsWith('SR-'))
       ? parseInt(sale_id, 10)
@@ -1433,17 +1452,15 @@ export async function PUT(request) {
 
       // Ledger Entry 3: Bank Refund
       if (bankRefund > 0) {
-        let bankAccount = null;
-        if (bank_account_id) {
-          bankAccount = await tx.customer.findUnique({
-            where: { cus_id: parseInt(bank_account_id) }
-          });
-        }
+        const explicitBankId = resolveExplicitBankAccountId({ bank_account_id, debit_account_id });
+        const bankAccount = await tx.customer.findUnique({
+          where: { cus_id: explicitBankId },
+        });
         if (!bankAccount) {
-          bankAccount = specialAccounts.bank;
+          throw new Error('Selected bank account was not found. Reselect the bank.');
         }
 
-        if (bankAccount) {
+        {
           affectedCusIds.add(bankAccount.cus_id);
 
           const l_id_bank_out = await getNextId('ledger', 'l_id', tx);

@@ -102,7 +102,17 @@ import {
   CloudUpload as CloudUploadIcon
 } from '@mui/icons-material';
 
-import { getOfflineSalesQueue, saveOfflineSale, syncOfflineSalesQueue } from '@/lib/offline-sales-helper';
+import {
+  getOfflineSalesQueue,
+  saveOfflineSaleOperation,
+  syncOfflineSalesQueue,
+  countPendingOfflineSales,
+  cacheSaleDetailForOffline,
+  getCachedSaleDetail,
+  saveOfflineEditSession,
+  getOfflineEditSession,
+  clearOfflineEditSession,
+} from '@/lib/offline-sales-helper';
 import { BRAND, COMPANY } from '@/lib/brand-theme';
 import {
   fetchSalesForReturnInvoicePicker,
@@ -780,7 +790,7 @@ function SalesPageContent() {
 
   // Offline Auto-Sync Helpers & Event Listeners
   const refreshOfflineCount = useCallback(() => {
-    setOfflineQueueCount(getOfflineSalesQueue().length);
+    setOfflineQueueCount(countPendingOfflineSales());
   }, []);
 
   const triggerAutoSync = useCallback(async () => {
@@ -793,12 +803,30 @@ function SalesPageContent() {
     setIsSyncingOffline(true);
     try {
       const result = await syncOfflineSalesQueue((serverResult, offlineItem) => {
-        console.log(`✅ Offline bill ${offlineItem.offlineId} synced to server as Sale #${serverResult.sale_id}`);
+        const label = offlineItem.operation === 'PUT'
+          ? `Sale #${offlineItem.saleId} updated`
+          : `Sale #${serverResult.sale_id} created`;
+        console.log(`✅ Offline op ${offlineItem.offlineId}: ${label}`);
+        if (offlineItem.operation === 'PUT') {
+          clearOfflineEditSession();
+        }
       });
       refreshOfflineCount();
+      if (result.skipped) {
+        return;
+      }
       if (result.syncedCount > 0) {
-        showSnackbar(`✅ ${result.syncedCount} offline bill(s) uploaded to server automatically!`, 'success');
+        const editCount = getOfflineSalesQueue().length;
+        showSnackbar(`✅ ${result.syncedCount} offline operation(s) synced (${result.remainingCount} remaining).`, 'success');
         fetchData({ mode: 'list', silent: true });
+        if (editingSale && result.remainingCount === 0) {
+          setEditingSale(null);
+        }
+      }
+      if (result.failedCount > 0) {
+        const failed = getOfflineSalesQueue().filter((q) => q.status === 'failed');
+        const msg = failed[0]?.lastError || 'Some offline updates failed — check Sync Offline.';
+        showSnackbar(msg, 'error');
       }
     } catch (e) {
       console.error('Error auto-syncing offline sales:', e);
@@ -835,6 +863,29 @@ function SalesPageContent() {
       clearInterval(syncInterval);
     };
   }, [triggerAutoSync, refreshOfflineCount]);
+
+  // Restore in-progress offline edit session after refresh
+  useEffect(() => {
+    const session = getOfflineEditSession();
+    if (!session?.editingSaleId || !session?.formSnapshot) return;
+    const pendingEdit = getOfflineSalesQueue().find(
+      (q) => q.operation === 'PUT' && q.saleId === session.editingSaleId && q.status !== 'synced'
+    );
+    if (!pendingEdit) {
+      clearOfflineEditSession();
+      return;
+    }
+    const snap = session.formSnapshot;
+    setEditingSale(session.editingSale || { sale_id: session.editingSaleId });
+    if (snap.formSelectedCustomer) setFormSelectedCustomer(snap.formSelectedCustomer);
+    if (snap.formSelectedStore) setFormSelectedStore(snap.formSelectedStore);
+    if (snap.productTableData) setProductTableData(snap.productTableData);
+    if (snap.paymentData) setPaymentData(normalizePaymentData(snap.paymentData));
+    if (snap.transportOptions) setTransportOptions(snap.transportOptions);
+    if (snap.billType) setBillType(snap.billType);
+    setCurrentView('create');
+    showSnackbar(`Restored offline edit for sale #${session.editingSaleId} (pending sync).`, 'info');
+  }, []);
 
   // Handle loading quotation from URL
   const loadedQuotationIdRef = useRef(null);
@@ -2026,11 +2077,11 @@ function SalesPageContent() {
 
   // Handle payment data changes
   const handlePaymentDataChange = (field, value) => {
-    setPaymentData(prev => {
-      const updated = {
-        ...prev,
-        [field]: value
-      };
+    setPaymentData((prev) => {
+      const updated = { ...prev, [field]: value };
+      if (field === 'bank' && parseFloat(value || 0) <= 0) {
+        updated.bankAccountId = '';
+      }
       return updated;
     });
   };
@@ -2611,15 +2662,17 @@ function SalesPageContent() {
         order_id: loadedOrderId || null, // Pass order_id to backend for direct conversion
         loaded_order_id: loadedOrderId || null,
         sale_details: getCartItemsInAddOrder().map(product => ({
+          ...(product.sale_detail_id ? { sale_detail_id: product.sale_detail_id } : {}),
           pro_id: product.pro_id,
           vehicle_no: null,
           size: product.size || null,
           qnty: product.quantity,
-          unit: 'PCS', // Default unit
+          unit: product.unit || 'PCS',
           unit_rate: product.rate,
           total_amount: product.amount,
           discount: 0,
-          cus_id: formSelectedCustomer.cus_id
+          cus_id: formSelectedCustomer.cus_id,
+          store_id: product.storeid || formSelectedStore.storeid,
         })),
         transport_details: transportOptions.map(transport => {
           const itemAmt = parseFloat(transport.amount || 0);
@@ -2668,57 +2721,54 @@ function SalesPageContent() {
 
       // Offline mode fallback when server cannot be reached
       if (isNetworkFailure || (response && response.status === 0)) {
-        const offlineId = saveOfflineSale(saleData);
+        const queued = isEditing
+          ? saveOfflineSaleOperation({
+              operation: 'PUT',
+              saleId: editingSale.sale_id,
+              payload: apiBody,
+            })
+          : saveOfflineSaleOperation({ operation: 'POST', payload: saleData });
+
         refreshOfflineCount();
 
-        if (offlineId) {
-          showSnackbar(`⚡ Internet Disconnected! Bill saved locally (${offlineId}). Will auto-upload when online.`, 'warning');
-
-          const offlineBillData = {
-            sale_id: offlineId,
-            bill_number: offlineId,
-            cus_id: formSelectedCustomer.cus_id,
-            total_amount: grandTotal,
-            discount: parseFloat(paymentData.discount) || 0,
-            payment: finalPaymentTotal,
-            payment_type: splitPayments.length > 0 ? splitPayments[0].payment_type : 'CASH',
-            cash_payment: cashAmount,
-            bank_payment: bankAmount,
-            advance_payment: advancePayment,
-            previous_balance: parseFloat(formSelectedCustomer?.cus_balance || 0),
-            bank_title: selectedBankAccount?.cus_name || null,
-            shipping_amount: totalShippingAmount,
-            bill_type: billType || 'BILL',
-            reference: (paymentData.notes ? paymentData.notes + ' ' : '') + `[OFFLINE - Local]`,
-            created_at: new Date().toISOString(),
-            customer: formSelectedCustomer,
-            sale_details: getCartItemsInAddOrder().map((product, index) => ({
-              sale_detail_id: index + 1,
-              pro_id: product.pro_id,
-              qnty: product.quantity,
-              unit: 'PCS',
-              unit_rate: product.rate,
-              total_amount: product.amount,
-              product: { pro_title: product.pro_title || 'N/A' }
-            })),
-            labour: parseFloat(paymentData.labour) || 0,
-            notes: paymentData.notes || '',
-            isOffline: true
-          };
-
-          setCurrentBillData(offlineBillData);
-          setReceiptDialogOpen(true);
-
-          // Clear form for next bill entry
-          setFormSelectedCustomer(null);
-          setFormSelectedProduct(null);
-          setFormSelectedStore(null);
-          setProductTableData([]);
-          setPaymentData({ ...EMPTY_PAYMENT_DATA });
-          setTransportOptions([]);
-          setNewTransport({ amount: 0, accountId: '' });
-          setScreenStack([]);
-          setCurrentScreenIndex(-1);
+        if (queued) {
+          if (isEditing) {
+            saveOfflineEditSession({
+              editingSaleId: editingSale.sale_id,
+              editingSale,
+              clientOperationId: queued.clientOperationId,
+              formSnapshot: {
+                formSelectedCustomer,
+                formSelectedStore,
+                productTableData,
+                paymentData,
+                transportOptions,
+                billType,
+              },
+            });
+            cacheSaleDetailForOffline({
+              ...editingSale,
+              ...apiBody,
+              sale_id: editingSale.sale_id,
+              sale_details: saleData.sale_details,
+              transport_details: saleData.transport_details,
+            });
+            showSnackbar(
+              `Offline: update queued for sale #${editingSale.sale_id}. Will sync as PUT (original ID preserved).`,
+              'warning'
+            );
+          } else {
+            showSnackbar(`⚡ Bill saved locally (${queued.offlineId}). Will upload as new sale when online.`, 'warning');
+            setFormSelectedCustomer(null);
+            setFormSelectedProduct(null);
+            setFormSelectedStore(null);
+            setProductTableData([]);
+            setPaymentData({ ...EMPTY_PAYMENT_DATA });
+            setTransportOptions([]);
+            setNewTransport({ amount: 0, accountId: '' });
+            setScreenStack([]);
+            setCurrentScreenIndex(-1);
+          }
           endSaving();
           return;
         }
@@ -2851,6 +2901,8 @@ function SalesPageContent() {
         // If we were editing, clear edit state and return to list
         if (editingSale) {
           setEditingSale(null);
+          clearOfflineEditSession();
+          cacheSaleDetailForOffline({ ...result, sale_id: savedSaleId });
           setFormSelectedCustomer(null);
           setFormSelectedProduct(null);
           setFormSelectedStore(null);
@@ -5310,8 +5362,21 @@ function SalesPageContent() {
         const res = await fetch(`/api/sale-returns?id=${returnId}`);
         fullSale = res.ok ? await res.json() : sale;
       } else {
-        const res = await fetch(`/api/sales?id=${sale.sale_id}`);
-        fullSale = res.ok ? await res.json() : sale;
+        const offlineNow = typeof navigator !== 'undefined' && !navigator.onLine;
+        if (offlineNow) {
+          const cached = getCachedSaleDetail(sale.sale_id);
+          if (!cached?.sale_details?.length) {
+            showSnackbar('Offline edit needs a cached copy — open this sale once while online.', 'error');
+            return;
+          }
+          fullSale = cached;
+        } else {
+          const res = await fetch(`/api/sales?id=${sale.sale_id}`);
+          fullSale = res.ok ? await res.json() : sale;
+          if (res.ok && fullSale?.sale_details?.length) {
+            cacheSaleDetailForOffline(fullSale);
+          }
+        }
       }
 
       if (isReturn) {
@@ -5408,6 +5473,7 @@ function SalesPageContent() {
         const matchingStore = stores.find(s => s.storeid === detailStoreId);
         return {
           id: detail.sale_detail_id || (Date.now() + index),
+          sale_detail_id: detail.sale_detail_id || null,
           pro_id: detail.pro_id,
           pro_title: detail.product?.pro_title || detail.pro_title || `Product #${detail.pro_id}`,
           storeid: detailStoreId || '',
@@ -5573,7 +5639,15 @@ function SalesPageContent() {
                     {editingSale ? `Edit Sale #${editingSale.bill_number || editingSale.sale_id}` : 'Return Sale'}
                   </Typography>
                   <Typography variant="caption" sx={{ color: 'text.secondary', display: { xs: 'none', sm: 'block' } }}>
-                    {editingSale ? 'Ledger adjusts on save' : 'Pick invoice to return'}
+                    {editingSale
+                      ? (getOfflineSalesQueue().some(
+                          (q) => q.operation === 'PUT'
+                            && Number(q.saleId) === Number(editingSale.sale_id)
+                            && q.status !== 'synced'
+                        )
+                          ? 'Pending offline update — will PUT to same sale ID when online'
+                          : 'Ledger adjusts on save')
+                      : 'Pick invoice to return'}
                   </Typography>
                 </Box>
               ) : (
@@ -7066,17 +7140,9 @@ function SalesPageContent() {
                           }}
                           onKeyDown={(e) => {
                             if (e.key === 'Tab') {
-                              e.preventDefault();
-                              // Auto-select first bank account on Tab
-                              if (bankAccounts.length > 0 && !paymentData.bankAccountId) {
-                                handlePaymentDataChange('bankAccountId', bankAccounts[0].cus_id);
-                              }
-                              // Close dropdown, blur field, and allow natural tab to next element
                               setTimeout(() => {
                                 const inputField = document.querySelector('input[placeholder="Select Bank"]');
-                                if (inputField) {
-                                  inputField.blur();
-                                }
+                                if (inputField) inputField.blur();
                               }, 0);
                             }
                           }}

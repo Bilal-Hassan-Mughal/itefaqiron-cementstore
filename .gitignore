@@ -40,6 +40,10 @@ fingerprint-matcher/publish/
 # Misc local scratch (optional dev scripts)
 scratch/
 
+# Agent / IDE temp (cwd markers)
+tmpclaude-*
+import-progress.log
+
 # Accidental local files
 concurrently
 dotnet

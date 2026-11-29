@@ -1,7 +1,18 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo, Suspense, useRef, useLayoutEffect, forwardRef } from 'react';
-import { getCreatedByName, formatTimePK, formatDatePK } from '@/lib/date-helper';
+import { getCreatedByName, formatTimePK, formatDatePK, getPkDateString, parseAppDateTime } from '@/lib/date-helper';
+
+/** Inclusive Pakistan calendar-day filter (YYYY-MM-DD from / to). */
+function isInPkDateRange(createdAt, from, to) {
+  if (!from && !to) return true;
+  if (!createdAt) return false;
+  const pkDate = getPkDateString(parseAppDateTime(createdAt));
+  if (!pkDate) return false;
+  if (from && pkDate < from) return false;
+  if (to && pkDate > to) return false;
+  return true;
+}
 import { useSearchParams, useRouter } from 'next/navigation';
 import DashboardLayout from '../components/dashboard-layout';
 import DateFilterInput from '../components/date-filter-input';
@@ -172,6 +183,25 @@ const PURCHASE_NUM_CELL_SX = {
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
   fontVariantNumeric: 'tabular-nums',
 };
+
+const getPurchaseBillTypeChipSx = (billType) => {
+  const type = (billType || '').toUpperCase();
+  if (type === 'PURCHASE_RETURN') {
+    return { bgcolor: '#ffe8f0', color: '#cc0644', border: '1px solid #ffb3c9' };
+  }
+  return { bgcolor: '#e6fff4', color: '#00a868', border: '1px solid #99ebc9' };
+};
+
+const purchaseListShippingAmount = (purchase) =>
+  parseFloat(purchase?.fare_amount || 0) +
+  parseFloat(purchase?.unloading_amount || 0) +
+  parseFloat(purchase?.transport_amount || 0) +
+  parseFloat(purchase?.labour_amount || 0);
+
+const purchaseListReference = (purchase) =>
+  purchase?.invoice_number?.trim() ||
+  purchase?.vehicle_no?.trim() ||
+  '—';
 
 const PURCHASE_FILTER_GRID = {
   display: 'grid',
@@ -1093,8 +1123,8 @@ function PurchasesPageContent() {
   const [subcategories, setSubcategories] = useState([]);
 
   // Date filters
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [dateFrom, setDateFrom] = useState(() => getPkDateString());
+  const [dateTo, setDateTo] = useState(() => getPkDateString());
   const [filterStore, setFilterStore] = useState('');
   const [filterMinAmount, setFilterMinAmount] = useState('');
   const [filterMaxAmount, setFilterMaxAmount] = useState('');
@@ -1830,6 +1860,7 @@ function PurchasesPageContent() {
   useEffect(() => {
     if (parseFloat(formData.bank_payment || 0) <= 0) {
       setBankAccountDropdownOpen(false);
+      setSelectedBankAccount(null);
     }
   }, [formData.bank_payment]);
 
@@ -1867,13 +1898,9 @@ function PurchasesPageContent() {
     const matchesMaxAmount = filterMaxAmount === '' ||
       totalAmount <= parseFloat(filterMaxAmount);
 
-    const matchesDateFrom = dateFrom === '' ||
-      (dateFrom && purchase.created_at && new Date(purchase.created_at) >= new Date(dateFrom));
+    const matchesDate = isInPkDateRange(purchase.created_at, dateFrom, dateTo);
 
-    const matchesDateTo = dateTo === '' ||
-      (dateTo && purchase.created_at && new Date(purchase.created_at) <= new Date(dateTo));
-
-    return matchesSearch && matchesCustomer && matchesStore && matchesMinAmount && matchesMaxAmount && matchesDateFrom && matchesDateTo && matchesPaymentType;
+    return matchesSearch && matchesCustomer && matchesStore && matchesMinAmount && matchesMaxAmount && matchesDate && matchesPaymentType;
   });
 
   // Product filtering logic
@@ -2133,6 +2160,77 @@ function PurchasesPageContent() {
     return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
 
+  const fmtRateQty = (val) => {
+    const n = parseFloat(val || 0);
+    if (n % 1 === 0) return n.toLocaleString('en-US', { maximumFractionDigits: 0 });
+    return n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  };
+
+  const renderPurchaseLineItemsCell = (purchase) => {
+    const details = purchase?.purchase_details || [];
+    if (!details.length) {
+      return (
+        <Typography sx={{ color: '#94a3b8', fontSize: '0.78rem', fontStyle: 'italic' }}>—</Typography>
+      );
+    }
+    return (
+      <Box sx={{ minWidth: 160, maxWidth: 280, display: 'flex', flexDirection: 'column', gap: 0.35 }}>
+        {details.map((d, i) => {
+          const name = d.product?.pro_title || `Item ${i + 1}`;
+          const qty = parseFloat(d.qnty || 0);
+          return (
+            <Box
+              key={d.pur_detail_id || `${purchase.pur_id}-${i}`}
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 1,
+                py: 0.35,
+                px: 0.5,
+                borderBottom: i < details.length - 1 ? '1px dashed #e2e8f0' : 'none',
+              }}
+            >
+              <Typography
+                sx={{
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  color: '#1e293b',
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+                title={name}
+              >
+                {name}
+              </Typography>
+              <Box
+                sx={{
+                  flexShrink: 0,
+                  minWidth: 32,
+                  px: 0.75,
+                  py: 0.2,
+                  bgcolor: '#dbeafe',
+                  color: '#1d4ed8',
+                  border: '1px solid #93c5fd',
+                  borderRadius: '4px',
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  textAlign: 'center',
+                  lineHeight: 1.2,
+                }}
+              >
+                {fmtRateQty(qty)}
+              </Box>
+            </Box>
+          );
+        })}
+      </Box>
+    );
+  };
+
   // Invoice helpers: compute display net and remaining due consistently (uses display_net_total when present)
   // NOTE: Out-labour / Out-delivery are external cargo charges and should NOT be part of the
   // supplier-facing invoice net. They are excluded from the fallback calculation below.
@@ -2332,7 +2430,11 @@ function PurchasesPageContent() {
     }
 
     if (parseFloat(formData.bank_payment || 0) > 0 && !selectedBankAccount) {
-      alert('Please select a bank account for the bank payment');
+      setSnackbar({
+        open: true,
+        message: 'Please select a bank account for the bank payment',
+        severity: 'error',
+      });
       return;
     }
 
@@ -3243,8 +3345,8 @@ function PurchasesPageContent() {
     setSelectedCustomer('');
     setSortBy('created_at');
     setSortOrder('desc');
-    setDateFrom('');
-    setDateTo('');
+    setDateFrom(getPkDateString());
+    setDateTo(getPkDateString());
     setFilterStore('');
     setFilterMinAmount('');
     setFilterMaxAmount('');
@@ -3262,20 +3364,27 @@ function PurchasesPageContent() {
       showSnackbar('Pop-up blocked. Allow pop-ups to print the list.', 'error');
       return;
     }
-    const rows = sortedPurchases.map((p) => `
+    const rows = sortedPurchases.map((p) => {
+      const balance = getInvoiceRemainingDue(p);
+      return `
       <tr>
         <td>#${p.pur_id}</td>
         <td>${(p.customer?.cus_name || 'N/A').replace(/</g, '&lt;')}</td>
-        <td align="right">${Number(p.net_total || 0).toLocaleString()}</td>
-        <td>${p.payment_type || ''}</td>
-        <td>${p.vehicle_no || ''}</td>
+        <td>${purchaseListReference(p).replace(/</g, '&lt;')}</td>
+        <td align="right">${Number(p.total_amount || 0).toLocaleString()}</td>
+        <td align="right">${Number(p.discount || 0).toLocaleString()}</td>
+        <td align="right">${purchaseListShippingAmount(p).toLocaleString()}</td>
+        <td align="right">${Number(p.payment || 0).toLocaleString()}</td>
+        <td align="right">${balance.toLocaleString()}</td>
+        <td>${(p.bill_type || 'PURCHASE').replace(/</g, '&lt;')}</td>
         <td>${formatDatePK(p.created_at) || ''}</td>
-      </tr>`).join('');
+      </tr>`;
+    }).join('');
     printWindow.document.write(`<!DOCTYPE html><html><head><title>Purchases List</title>
       <style>body{font-family:Arial,sans-serif;padding:16px}table{width:100%;border-collapse:collapse;font-size:12px}
       th,td{border:1px solid #ccc;padding:6px}th{background:#dce6f1}</style></head><body>
       <h2>Purchases List</h2><p>${sortedPurchases.length} record(s)</p>
-      <table><thead><tr><th>ID</th><th>Supplier</th><th>Net Total</th><th>Payment</th><th>Vehicle</th><th>Date</th></tr></thead>
+      <table><thead><tr><th>ID</th><th>Supplier</th><th>Reference</th><th>Total</th><th>Discount</th><th>Shipping</th><th>Payment</th><th>Balance</th><th>Bill Type</th><th>Date</th></tr></thead>
       <tbody>${rows}</tbody></table></body></html>`);
     printWindow.document.close();
     printWindow.focus();
@@ -3597,7 +3706,7 @@ function PurchasesPageContent() {
               <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.25 }}>
                 <Chip
                   size="small"
-                  label={`${listTotal} of ${purchases.length}`}
+                  label={listTotal === purchases.length ? `${listTotal} purchases` : `${listTotal} of ${purchases.length} loaded`}
                   sx={{
                     bgcolor: BRAND.tint.blue,
                     color: BRAND.primary.blue,
@@ -3826,14 +3935,32 @@ function PurchasesPageContent() {
               alignItems: 'center',
               borderBottom: '1px solid #cbd5e1',
               bgcolor: '#f1f5f9',
+              flexWrap: 'wrap',
+              gap: 1,
             }}>
-              <Typography sx={{ fontWeight: 700, color: '#1e293b', fontSize: '0.875rem' }}>
-                Purchases List
-              </Typography>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                <Typography sx={{ fontWeight: 700, color: '#1e293b', fontSize: '0.875rem' }}>
+                  Purchases List
+                </Typography>
+                <Chip
+                  label={listTotal === 0 ? '0 purchases' : `Page ${listPage} of ${Math.max(1, Math.ceil(listTotal / listPageSize))}`}
+                  size="small"
+                  color="primary"
+                  variant="outlined"
+                  sx={{ height: 22, fontSize: '0.72rem', fontWeight: 600 }}
+                />
+                {(dateFrom || dateTo) && (
+                  <Chip
+                    label={`PK: ${dateFrom || '…'} → ${dateTo || '…'}`}
+                    size="small"
+                    sx={{ height: 22, fontSize: '0.68rem', fontWeight: 600, bgcolor: '#e0f2fe', color: '#0369a1' }}
+                  />
+                )}
+              </Box>
               <Typography sx={{ fontSize: '0.8125rem', color: '#64748b', fontWeight: 600 }}>
                 {listTotal === 0
                   ? '0 rows'
-                  : `${((listPage - 1) * listPageSize) + 1}–${Math.min(listPage * listPageSize, listTotal)} of ${listTotal}`}
+                  : `Showing ${((listPage - 1) * listPageSize) + 1}–${Math.min(listPage * listPageSize, listTotal)} of ${listTotal.toLocaleString()} purchases`}
               </Typography>
             </Box>
 
@@ -3844,13 +3971,15 @@ function PurchasesPageContent() {
                     {[
                       { label: 'Purchase ID', align: 'left' },
                       { label: 'Supplier', align: 'left' },
-                      { label: 'Net Total', align: 'right' },
-                      { label: 'Total / Unload / Fare', align: 'left' },
+                      { label: 'Items & Qty', align: 'left' },
+                      { label: 'Reference', align: 'left' },
+                      { label: 'Total', align: 'right' },
+                      { label: 'Discount', align: 'right' },
+                      { label: 'Shipping', align: 'right' },
                       { label: 'Payment', align: 'right' },
-                      { label: 'Type', align: 'center' },
-                      { label: 'Vehicle', align: 'left' },
+                      { label: 'Balance', align: 'right' },
+                      { label: 'Bill Type', align: 'center' },
                       { label: 'Date', align: 'center' },
-                      { label: 'Updated By', align: 'left' },
                       { label: 'Actions', align: 'center' },
                     ].map((col) => (
                       <TableCell key={col.label} align={col.align} sx={PURCHASE_EXCEL_HEAD_SX}>
@@ -3862,7 +3991,7 @@ function PurchasesPageContent() {
                 <TableBody>
                   {listLoading && paginatedPurchases.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={10} align="center" sx={{ py: 6, border: '1px solid #cbd5e1' }}>
+                      <TableCell colSpan={12} align="center" sx={{ py: 6, border: '1px solid #cbd5e1' }}>
                         <CircularProgress size={36} />
                         <Typography sx={{ fontWeight: 600, color: '#64748b', fontSize: '0.875rem', mt: 1.5 }}>
                           Loading purchases…
@@ -3871,7 +4000,7 @@ function PurchasesPageContent() {
                     </TableRow>
                   ) : listTotal === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={10} align="center" sx={{ py: 6, border: '1px solid #cbd5e1' }}>
+                      <TableCell colSpan={12} align="center" sx={{ py: 6, border: '1px solid #cbd5e1' }}>
                         <ShoppingCartIcon sx={{ fontSize: 48, color: '#cbd5e1', mb: 1 }} />
                         <Typography sx={{ fontWeight: 600, color: '#64748b', fontSize: '0.875rem' }}>
                           {purchases.length === 0 ? 'No purchases found' : 'No purchases match your filters'}
@@ -3882,7 +4011,10 @@ function PurchasesPageContent() {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    paginatedPurchases.map((purchase, rowIndex) => (
+                    paginatedPurchases.map((purchase, rowIndex) => {
+                      const balance = getInvoiceRemainingDue(purchase);
+                      const billType = purchase.bill_type || (purchase.purchase_type === 'return' ? 'PURCHASE_RETURN' : 'PURCHASE');
+                      return (
                         <TableRow
                           key={purchase.pur_id}
                           onClick={() => handleOpenCustomerLedger(purchase)}
@@ -3895,48 +4027,45 @@ function PurchasesPageContent() {
                           <TableCell sx={{ fontWeight: 700, color: BRAND.primary.blue, whiteSpace: 'nowrap' }}>
                             #{purchase.pur_id}
                           </TableCell>
-                          <TableCell sx={{ fontWeight: 500, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            <Box>{purchase.customer?.cus_name || 'N/A'}</Box>
-                            <Typography component="span" sx={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                              {purchase.customer?.cus_phone_no || '—'}
-                            </Typography>
+                          <TableCell sx={{ fontWeight: 500, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {purchase.customer?.cus_name || 'N/A'}
+                          </TableCell>
+                          <TableCell sx={{ minWidth: 180, maxWidth: 280, verticalAlign: 'top', py: 0.75 }}>
+                            {renderPurchaseLineItemsCell(purchase)}
+                          </TableCell>
+                          <TableCell sx={{ color: '#64748b', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {purchaseListReference(purchase)}
                           </TableCell>
                           <TableCell sx={{ ...PURCHASE_NUM_CELL_SX, fontWeight: 700, color: '#1e293b' }}>
-                            {fmtAmt(purchase.net_total)}
+                            {fmtAmt(purchase.total_amount)}
                           </TableCell>
-                          <TableCell sx={{ fontSize: '0.75rem', color: '#64748b', maxWidth: 200 }}>
-                            T: {fmtAmt(purchase.total_amount)} · U: {fmtAmt(purchase.unloading_amount)} · F: {fmtAmt(purchase.fare_amount)}
-                            {parseFloat(purchase.discount || 0) > 0 && (
-                              <Box component="span" sx={{ display: 'block', color: BRAND.primary.pink, fontWeight: 600 }}>
-                                Disc: -{fmtAmt(purchase.discount)}
-                              </Box>
-                            )}
-                          </TableCell>
+                          <TableCell sx={PURCHASE_NUM_CELL_SX}>{fmtAmt(purchase.discount)}</TableCell>
+                          <TableCell sx={PURCHASE_NUM_CELL_SX}>{fmtAmt(purchaseListShippingAmount(purchase))}</TableCell>
                           <TableCell sx={{ ...PURCHASE_NUM_CELL_SX, fontWeight: 600, color: BRAND.text.green }}>
                             {fmtAmt(purchase.payment)}
                           </TableCell>
+                          <TableCell sx={{
+                            ...PURCHASE_NUM_CELL_SX,
+                            fontWeight: 700,
+                            color: balance > 0 ? BRAND.primary.pink : balance < 0 ? BRAND.text.green : '#64748b',
+                          }}>
+                            {fmtAmt(balance)}
+                          </TableCell>
                           <TableCell align="center">
                             <Chip
-                              label={purchase.payment_type || '—'}
+                              label={billType}
                               size="small"
                               sx={{
                                 height: 22,
                                 fontSize: '0.68rem',
                                 fontWeight: 700,
                                 borderRadius: '4px',
-                                bgcolor: '#f1f5f9',
-                                color: '#475569',
+                                ...getPurchaseBillTypeChipSx(billType),
                               }}
                             />
                           </TableCell>
-                          <TableCell sx={{ color: '#64748b', maxWidth: 100, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {purchase.vehicle_no || '—'}
-                          </TableCell>
                           <TableCell align="center" sx={{ color: '#64748b', whiteSpace: 'nowrap' }}>
                             {formatDatePK(purchase?.created_at) || '—'}
-                          </TableCell>
-                          <TableCell sx={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {purchase.updated_by_user?.full_name || '—'}
                           </TableCell>
                           <TableCell align="center" sx={{ p: 0.4, whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                             <Stack direction="row" spacing={0} justifyContent="center" flexWrap="nowrap">
@@ -3975,7 +4104,8 @@ function PurchasesPageContent() {
                             </Stack>
                           </TableCell>
                         </TableRow>
-                    ))
+                      );
+                    })
                   )}
                 </TableBody>
               </Table>
@@ -5312,7 +5442,14 @@ function PurchasesPageContent() {
                           type="number"
                           value={formData.bank_payment}
                           onChange={(e) => {
-                            setFormData(prev => ({ ...prev, bank_payment: e.target.value }));
+                            const val = e.target.value;
+                            const bankCleared = parseFloat(val || 0) <= 0;
+                            setFormData((prev) => ({
+                              ...prev,
+                              bank_payment: val,
+                              ...(bankCleared ? { credit_account_id: '' } : {}),
+                            }));
+                            if (bankCleared) setSelectedBankAccount(null);
                           }}
                           onKeyDown={(e) => {
                             if (e.key === 'Tab') {
@@ -5342,10 +5479,8 @@ function PurchasesPageContent() {
                         <Autocomplete
                           fullWidth
                           size="small"
-                          autoSelect
                           autoHighlight
                           openOnFocus
-                          selectOnFocus
                           disabled={parseFloat(formData.bank_payment || 0) <= 0}
                           open={bankAccountDropdownOpen}
                           onOpen={() => {

@@ -16,6 +16,10 @@ import {
   logLedgerRowsDeleted,
 } from '@/lib/ledger-audit';
 import {
+  assertExplicitBankAccountForPayment,
+  parsePositiveBankAmount,
+} from '@/lib/bank-payment-validation';
+import {
   summarizePurchaseLineChanges,
   summarizePurchaseHeaderChanges,
   summarizeLedgerRepostByAccount,
@@ -136,9 +140,18 @@ async function assertPurchaseReferences(prismaClient, {
     throw purchaseValidationError('Purchase validation: One or more products no longer exist. Refresh and reselect products.');
   }
 
-  const bankPay = parseFloat(bank_payment || 0);
-  if (bankPay > 0 && !bank_account_id) {
-    throw purchaseValidationError('Purchase validation: Select a bank account for the bank payment.');
+  const bankPay = parsePositiveBankAmount(bank_payment);
+  if (bankPay > 0) {
+    const bankId = bank_account_id ? parseInt(bank_account_id, 10) : null;
+    try {
+      await assertExplicitBankAccountForPayment(prismaClient, bankPay, bankId);
+    } catch (err) {
+      throw purchaseValidationError(
+        err.message?.startsWith('Purchase validation:')
+          ? err.message
+          : `Purchase validation: ${err.message}`
+      );
+    }
   }
 }
 
@@ -1012,7 +1025,19 @@ export async function GET(request) {
           }
         },
         ...(isListSummary
-          ? {}
+          ? {
+              purchase_details: {
+                take: 8,
+                orderBy: { pur_detail_id: 'asc' },
+                select: {
+                  pur_detail_id: true,
+                  qnty: true,
+                  product: {
+                    select: { pro_title: true }
+                  }
+                }
+              }
+            }
           : {
               cargo_account: {
                 select: { cus_id: true, cus_name: true, cus_phone_no: true }
@@ -1062,12 +1087,39 @@ export async function GET(request) {
       bankAccountMap[entry.bill_no] = entry.cus_id;
     });
 
+    let returnPurchaseIds = new Set();
+    if (isListSummary && purchaseIds.length > 0) {
+      try {
+        const returnLedgerEntries = await prisma.ledger.findMany({
+          where: {
+            bill_no: { in: purchaseIds },
+            details: { contains: 'Purchase Return to' },
+          },
+          select: { bill_no: true },
+          distinct: ['bill_no'],
+        });
+        returnPurchaseIds = new Set(
+          returnLedgerEntries
+            .map((e) => parseInt(e.bill_no, 10))
+            .filter((n) => Number.isFinite(n))
+        );
+      } catch (err) {
+        console.warn('Could not resolve purchase return bill types for list', err.message);
+      }
+    }
+
     const enhancedPurchases = purchases.map(p => {
       let resolvedBankAccountId = bankAccountMap[String(p.pur_id)] || null;
       if (!resolvedBankAccountId && parseFloat(p.bank_payment || 0) > 0) {
         resolvedBankAccountId = p.credit_account_id;
       }
-      return Object.assign({}, p, { bank_account_id: resolvedBankAccountId });
+      const isReturnBill = returnPurchaseIds.has(p.pur_id);
+      const bill_type = isReturnBill ? 'PURCHASE_RETURN' : 'PURCHASE';
+      return Object.assign({}, p, {
+        bank_account_id: resolvedBankAccountId,
+        bill_type,
+        purchase_type: isReturnBill ? 'return' : 'new',
+      });
     });
 
     return NextResponse.json(enhancedPurchases);
@@ -1538,19 +1590,8 @@ export async function POST(request) {
           }
         }
 
-        // Fallback: for pure bank payment (no cash), credit_account_id IS the bank account
-        if (!bankAccountToUse && cashPaymentAmount === 0 && creditAccountIdInt) {
-          const fallbackBank = await tx.customer.findUnique({
-            where: { cus_id: creditAccountIdInt }
-          });
-          if (fallbackBank) {
-            bankAccountToUse = fallbackBank;
-            console.log(`🏦 Fallback via credit_account_id: ${fallbackBank.cus_name} (ID: ${fallbackBank.cus_id})`);
-          }
-        }
-
         if (!bankAccountToUse) {
-          console.log(`⚠️ No bank account resolved. bank_account_id=${bankAccountIdInt}, credit_account_id=${creditAccountIdInt}`);
+          throw purchaseValidationError('Purchase validation: Select a bank account for the bank payment.');
         }
 
         if (bankAccountToUse) {

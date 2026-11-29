@@ -327,7 +327,7 @@ model Product {
   branch                  Branch                 @relation(fields: [branch_id], references: [branch_id])
   hold_bill_details       HoldBillDetail[]
   category                Categories             @relation(fields: [cat_id], references: [cat_id])
-  sub_category            SubCategory            @relation(fields: [sub_cat_id], references: [sub_cat_id])
+  sub_category            SubCategory?           @relation(fields: [sub_cat_id], references: [sub_cat_id])
   updated_by_user         Users?                 @relation(fields: [updated_by], references: [user_id])
   purchase_details        PurchaseDetail[]
   purchase_return_details PurchaseReturnDetail[]
@@ -1427,6 +1427,20 @@ model PaymentDetail {
   @@index([payment_id], map: "payment_detail_payment_id_fkey")
   @@index([account_id], map: "payment_detail_account_id_fkey")
   @@map("payment_details")
+}
+
+model SalePutIdempotency {
+  id                    Int       @id @default(autoincrement())
+  client_operation_id   String    @unique @db.VarChar(64)
+  sale_id               Int
+  payload_fingerprint   String    @db.VarChar(64)
+  response_snapshot     Json?
+  branch_id             Int?
+  created_at            DateTime  @default(now())
+  completed_at          DateTime?
+
+  @@index([sale_id], map: "sale_put_idempotency_sale_id_idx")
+  @@map("sale_put_idempotency")
 }
 
 model ActivityLog {

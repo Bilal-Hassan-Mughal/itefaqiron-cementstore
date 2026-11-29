@@ -110,7 +110,11 @@ import {
   CloudUpload as CloudUploadIcon
 } from '@mui/icons-material';
 
-import { getOfflineSalesQueue, saveOfflineSale, syncOfflineSalesQueue } from '@/lib/offline-sales-helper';
+import {
+  getOfflineSalesQueue,
+  saveOfflineSaleOperation,
+  syncOfflineSalesQueue,
+} from '@/lib/offline-sales-helper';
 import { BRAND } from '@/lib/brand-theme';
 import { COMPANY } from '@/lib/brand-theme';
 
@@ -2060,15 +2064,27 @@ export default function SalesPageContent() {
 
       // Offline mode fallback when server cannot be reached
       if (isNetworkFailure || (response && response.status === 0)) {
-        const offlineId = saveOfflineSale(saleData);
+        const queued = isEditing
+          ? saveOfflineSaleOperation({
+            operation: 'PUT',
+            saleId: editingSale.sale_id,
+            payload: apiBody,
+          })
+          : saveOfflineSaleOperation({ operation: 'POST', payload: saleData });
         refreshOfflineCount();
 
-        if (offlineId) {
-          showSnackbar(`âš¡ Internet Disconnected! Bill saved locally (${offlineId}). Will auto-upload when online.`, 'warning');
+        if (queued) {
+          const offlineLabel = isEditing ? `edit #${editingSale.sale_id}` : queued.offlineId;
+          showSnackbar(
+            isEditing
+              ? `Internet disconnected — sale edit queued (${offlineLabel}). Will sync when online.`
+              : `Internet disconnected! Bill saved locally (${queued.offlineId}). Will auto-upload when online.`,
+            'warning'
+          );
 
           const offlineBillData = {
-            sale_id: offlineId,
-            bill_number: offlineId,
+            sale_id: isEditing ? editingSale.sale_id : queued.offlineId,
+            bill_number: isEditing ? String(editingSale.sale_id) : queued.offlineId,
             cus_id: formSelectedCustomer.cus_id,
             total_amount: grandTotal,
             discount: parseFloat(paymentData.discount) || 0,

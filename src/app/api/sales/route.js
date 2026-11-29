@@ -15,6 +15,17 @@ import {
   logLedgerRowsCreatedOrUpdated,
   logLedgerRowsDeleted,
 } from '@/lib/ledger-audit';
+import {
+  assertExplicitBankAccountForPayment,
+  resolveExplicitBankAccountId,
+} from '@/lib/bank-payment-validation';
+import {
+  SalePutIdempotencyError,
+  claimSalePutIdempotencyInTransaction,
+  completeSalePutIdempotencyInTransaction,
+  resolveIdempotentSalePutOrAcquireLock,
+  releaseSalePutIdempotencyLock,
+} from '@/lib/sale-put-idempotency';
 
 const SPECIAL_ACCOUNTS_CACHE_TTL_MS = 10 * 60_000;
 const saleLog = () => {};
@@ -547,7 +558,6 @@ export async function GET(request) {
                 product: {
                   include: {
                     category: true,
-                    sub_category: true
                   }
                 }
               }
@@ -611,7 +621,6 @@ export async function GET(request) {
                   product: {
                     include: {
                       category: true,
-                      sub_category: true
                     }
                   }
                 }
@@ -714,6 +723,74 @@ export async function GET(request) {
         return NextResponse.json(saleWithBillNumber);
       } catch (prismaError) {
         console.error('❌ Prisma error:', prismaError.code, prismaError.message);
+
+        const inconsistentSubCat =
+          String(prismaError.message || '').includes('sub_category')
+          || String(prismaError.message || '').includes('Inconsistent query result');
+
+        if (inconsistentSubCat) {
+          const saleFallback = await prisma.sale.findUnique({
+            where: { sale_id: id },
+            include: {
+              customer: { include: { customer_category: true } },
+              sale_details: {
+                include: {
+                  product: { include: { category: true } },
+                },
+              },
+              debit_account: { select: { cus_id: true, cus_name: true, cus_phone_no: true } },
+              credit_account: { select: { cus_id: true, cus_name: true, cus_phone_no: true } },
+              loader: {
+                select: {
+                  loader_id: true,
+                  loader_name: true,
+                  loader_number: true,
+                  loader_phone: true,
+                },
+              },
+              split_payments: {
+                include: { debit_account: true, credit_account: true },
+              },
+              updated_by_user: { select: { full_name: true, role: true } },
+            },
+          });
+          if (saleFallback) {
+            let previousCustomerBalance = 0;
+            try {
+              previousCustomerBalance = await getPreviousCustomerBalance(
+                prisma,
+                saleFallback.cus_id,
+                saleFallback.sale_id,
+                saleFallback.created_at
+              );
+            } catch {
+              /* ignore */
+            }
+            const transportLedgerEntries = await prisma.ledger.findMany({
+              where: {
+                bill_no: id.toString(),
+                trnx_type: { in: ['SALE', 'CREDIT'] },
+                credit_amount: { gt: 0 },
+                cus_id: { not: saleFallback.cus_id },
+                details: { contains: 'Transport' },
+              },
+              include: { customer: { select: { cus_id: true, cus_name: true } } },
+            });
+            const transportDetails = transportLedgerEntries.map((entry) => ({
+              account_id: entry.cus_id,
+              amount: parseFloat(entry.credit_amount),
+              account: entry.customer,
+            }));
+            return NextResponse.json({
+              ...saleFallback,
+              notes: saleFallback.notes || saleFallback.reference || null,
+              bill_number: saleFallback.bill_number ?? null,
+              transport_details: transportDetails,
+              previous_customer_balance: previousCustomerBalance,
+              previous_balance: previousCustomerBalance,
+            });
+          }
+        }
 
         // Handle missing advance_payment column
         if (prismaError.code === 'P2022' && prismaError.message?.includes('advance_payment')) {
@@ -1391,6 +1468,21 @@ export async function POST(request) {
       }
     }
 
+    if (eff_bank > 0) {
+      try {
+        const explicitBankId = resolveExplicitBankAccountId({
+          debit_account_id,
+          bank_account_id: body.bank_account_id,
+        });
+        await assertExplicitBankAccountForPayment(prisma, eff_bank, explicitBankId);
+      } catch (bankValErr) {
+        return NextResponse.json(
+          { error: bankValErr.message || 'Select a bank account for the bank payment.' },
+          { status: bankValErr.status || 400 }
+        );
+      }
+    }
+
     // Stock validation removed - allow negative stock
     // if (!isQuotation) {
     // for (const detail of sale_details) {
@@ -1814,70 +1906,35 @@ export async function POST(request) {
         let usedBankAccountId = null;  // Track which bank account is being used
 
         if (eff_bank > 0) {
-          let bankAccountToUse = null;
-
-          // 1. Try to resolve by debit_account_id if provided
-          if (debit_account_id) {
-            const specificBank = accountMap.get(Number(debit_account_id)) || await tx.customer.findUnique({
-              where: { cus_id: Number(debit_account_id) }
-            });
-            if (specificBank) {
-              bankAccountToUse = specificBank;
-              saleLog(`🏦 Found bank by debit_account_id: ${specificBank.cus_name} (ID: ${specificBank.cus_id})`);
-            }
-          }
-
-          // 2. Try to resolve by bank_title
-          if (!bankAccountToUse && bank_title && bank_title.trim()) {
-            saleLog(`🏦 BANK PAYMENT DETECTED with specific bank title: ${bank_title}`);
-
-            // Find the specific bank account by name
-            const specificBank = await tx.customer.findFirst({
-              where: {
-                cus_name: {
-                  contains: bank_title
-                },
-                cus_category: specialAccounts?.bank?.cus_category
-              }
-            });
-
-            if (specificBank) {
-              bankAccountToUse = specificBank;
-              saleLog(`🏦 Found specific bank by title: ${specificBank.cus_name} (ID: ${specificBank.cus_id})`);
-            } else {
-              saleLog(`⚠️ Bank "${bank_title}" not found, using generic Bank Account`);
-            }
-          }
-
-          // 3. Fallback to generic bank account
+          const explicitBankId = resolveExplicitBankAccountId({
+            debit_account_id,
+            bank_account_id: body.bank_account_id,
+          });
+          const bankAccountToUse = accountMap.get(Number(explicitBankId))
+            || await tx.customer.findUnique({ where: { cus_id: Number(explicitBankId) } });
           if (!bankAccountToUse) {
-            bankAccountToUse = specialAccounts?.bank;
-            if (bankAccountToUse) {
-              saleLog(`🏦 Using generic bank account: ${bankAccountToUse.cus_name} (ID: ${bankAccountToUse.cus_id})`);
-            }
+            throw new Error('Selected bank account was not found. Reselect the bank.');
           }
 
-          if (bankAccountToUse) {
-            usedBankAccountId = bankAccountToUse.cus_id;  // Store the bank ID we're using
-            saleLog(`🏦 Bank Account Before: ID=${bankAccountToUse.cus_id}, Name=${bankAccountToUse.cus_name}, Balance=${bankAccountToUse.cus_balance}`);
+          usedBankAccountId = bankAccountToUse.cus_id;
+          saleLog(`🏦 Bank Account Before: ID=${bankAccountToUse.cus_id}, Name=${bankAccountToUse.cus_name}, Balance=${bankAccountToUse.cus_balance}`);
 
-            const bankEntry = createLedgerEntry({
-              cus_id: bankAccountToUse.cus_id,
-              opening_balance: await getRunningBalanceForAccount(bankAccountToUse.cus_id),
-              debit_amount: Number(eff_bank.toFixed(2)),
-              credit_amount: 0,
-              bill_no: sale.sale_id.toString(),
-              trnx_type: 'DEBIT',
-              details: `Payment Received - ${isOrder ? 'ORDER' : (bill_type || 'BILL')} - ${customer?.cus_name || 'Customer'} - BANK Account: ${bankAccountToUse.cus_name} (Debit)`,
-              payments: Number(eff_bank.toFixed(2)),
-              cash_payment: 0,
-              bank_payment: Number(eff_bank.toFixed(2)),  // Mark as bank payment
-              updated_by: validatedUpdatedBy,
-              ledger_type: isOrder ? 'Order' : 'Sale'
-            });
-            saleLog(`🏦 Bank Ledger Entry: Opening=${bankEntry.opening_balance}, Debit=${bankEntry.debit_amount}, Closing=${bankEntry.closing_balance}`);
-            ledgerEntries.push(bankEntry);
-          }
+          const bankEntry = createLedgerEntry({
+            cus_id: bankAccountToUse.cus_id,
+            opening_balance: await getRunningBalanceForAccount(bankAccountToUse.cus_id),
+            debit_amount: Number(eff_bank.toFixed(2)),
+            credit_amount: 0,
+            bill_no: sale.sale_id.toString(),
+            trnx_type: 'DEBIT',
+            details: `Payment Received - ${isOrder ? 'ORDER' : (bill_type || 'BILL')} - ${customer?.cus_name || 'Customer'} - BANK Account: ${bankAccountToUse.cus_name} (Debit)`,
+            payments: Number(eff_bank.toFixed(2)),
+            cash_payment: 0,
+            bank_payment: Number(eff_bank.toFixed(2)),
+            updated_by: validatedUpdatedBy,
+            ledger_type: isOrder ? 'Order' : 'Sale'
+          });
+          saleLog(`🏦 Bank Ledger Entry: Opening=${bankEntry.opening_balance}, Debit=${bankEntry.debit_amount}, Closing=${bankEntry.closing_balance}`);
+          ledgerEntries.push(bankEntry);
         }
 
         // 4. Cash Account - DEBIT (when cash payment is received)
@@ -2309,6 +2366,8 @@ export async function PUT(request) {
   const dayClosed = await rejectIfDayClosed();
   if (dayClosed) return dayClosed;
 
+  let idempotencyLockName = null;
+
   try {
     const body = await request.json();
     const {
@@ -2335,12 +2394,24 @@ export async function PUT(request) {
       split_payments,
       updated_by,
       date = null,
-      created_at: body_created_at = null
+      created_at: body_created_at = null,
+      client_operation_id = null,
     } = body;
 
     if (!id) {
       return NextResponse.json({ error: 'Sale ID is required' }, { status: 400 });
     }
+
+    const idemGate = await resolveIdempotentSalePutOrAcquireLock(client_operation_id, id, body);
+    if (idemGate.mode === 'cached') {
+      return NextResponse.json(idemGate.body);
+    }
+    if (idemGate.mode === 'reject') {
+      return NextResponse.json({ error: idemGate.error }, { status: idemGate.status || 409 });
+    }
+    idempotencyLockName = idemGate.lockName;
+    const idemFingerprint =
+      client_operation_id && idemGate.mode === 'proceed' ? idemGate.fingerprint : null;
 
     // Calculate net total (what customer owes for the bill)
     const netTotal = parseFloat(total_amount);
@@ -2360,6 +2431,21 @@ export async function PUT(request) {
         eff_bank = payValNorm;
       } else {
         eff_cash = payValNorm;
+      }
+    }
+
+    if (eff_bank > 0) {
+      try {
+        const explicitBankId = resolveExplicitBankAccountId({
+          debit_account_id,
+          bank_account_id: body.bank_account_id,
+        });
+        await assertExplicitBankAccountForPayment(prisma, eff_bank, explicitBankId);
+      } catch (bankValErr) {
+        return NextResponse.json(
+          { error: bankValErr.message || 'Select a bank account for the bank payment.' },
+          { status: bankValErr.status || 400 }
+        );
       }
     }
 
@@ -2420,6 +2506,18 @@ export async function PUT(request) {
 
       if (!customer) {
         throw new Error('Customer not found');
+      }
+
+      if (client_operation_id && idemFingerprint) {
+        const idemEarly = await claimSalePutIdempotencyInTransaction(tx, {
+          clientOperationId: client_operation_id,
+          saleId: id,
+          fingerprint: idemFingerprint,
+          branchId,
+        });
+        if (idemEarly?.cached) {
+          return { __cached: true, body: idemEarly.body };
+        }
       }
 
       // Validate updated_by
@@ -2727,33 +2825,19 @@ export async function PUT(request) {
 
           // Bank debit for advance
           if (advBank > 0) {
-            let bankAccountToUse = null;
-            if (debit_account_id) {
-              const specificBank = await tx.customer.findUnique({
-                where: { cus_id: Number(debit_account_id) }
-              });
-              if (specificBank) {
-                bankAccountToUse = specificBank;
-              }
-            }
-            if (!bankAccountToUse && bank_title && bank_title.trim()) {
-              const specificBank = await tx.customer.findFirst({
-                where: {
-                  cus_name: { contains: bank_title },
-                  cus_category: specialAccounts?.bank?.cus_category
-                }
-              });
-              if (specificBank) {
-                bankAccountToUse = specificBank;
-              }
-            }
+            const explicitBankId = resolveExplicitBankAccountId({
+              debit_account_id,
+              bank_account_id: body.bank_account_id,
+            });
+            const bankAccountToUse = await tx.customer.findUnique({
+              where: { cus_id: Number(explicitBankId) },
+            });
             if (!bankAccountToUse) {
-              bankAccountToUse = specialAccounts?.bank;
+              throw new Error('Selected bank account was not found. Reselect the bank.');
             }
 
-            if (bankAccountToUse) {
-              const currentBankBalance = await getRunningBalanceForAccount(bankAccountToUse.cus_id);
-              const bankEntry = createLedgerEntry({
+            const currentBankBalance = await getRunningBalanceForAccount(bankAccountToUse.cus_id);
+            const bankEntry = createLedgerEntry({
                 cus_id: bankAccountToUse.cus_id,
                 opening_balance: currentBankBalance,
                 debit_amount: Number(advBank.toFixed(2)),
@@ -2769,7 +2853,6 @@ export async function PUT(request) {
               });
               saleLog(`   🏦 Advance Bank Debit: ${advBank}, Closing=${bankEntry.closing_balance}`);
               ledgerEntries.push(bankEntry);
-            }
           }
 
           // Cash debit for advance
@@ -2838,42 +2921,21 @@ export async function PUT(request) {
         let usedBankAccountId = null;
 
         if (eff_bank > 0) {
-          let bankAccountToUse = null;
-
-          // 1. Try to resolve by debit_account_id if provided
-          if (debit_account_id) {
-            const specificBank = await tx.customer.findUnique({
-              where: { cus_id: Number(debit_account_id) }
-            });
-            if (specificBank) {
-              bankAccountToUse = specificBank;
-            }
-          }
-
-          // 2. Try to resolve by bank_title
-          const effectiveBankTitle = bank_title || existingSale.bank_title;
-          if (!bankAccountToUse && effectiveBankTitle && effectiveBankTitle.trim()) {
-            const specificBank = await tx.customer.findFirst({
-              where: {
-                cus_name: { contains: effectiveBankTitle },
-                cus_category: specialAccounts?.bank?.cus_category
-              }
-            });
-            if (specificBank) {
-              bankAccountToUse = specificBank;
-            }
-          }
-
-          // 3. Fallback to generic bank account
+          const explicitBankId = resolveExplicitBankAccountId({
+            debit_account_id,
+            bank_account_id: body.bank_account_id,
+          });
+          const bankAccountToUse = await tx.customer.findUnique({
+            where: { cus_id: Number(explicitBankId) },
+          });
           if (!bankAccountToUse) {
-            bankAccountToUse = specialAccounts?.bank;
+            throw new Error('Selected bank account was not found. Reselect the bank.');
           }
 
-          if (bankAccountToUse) {
-            usedBankAccountId = bankAccountToUse.cus_id;
-            const currentBankBalance = await getRunningBalanceForAccount(bankAccountToUse.cus_id);
+          usedBankAccountId = bankAccountToUse.cus_id;
+          const currentBankBalance = await getRunningBalanceForAccount(bankAccountToUse.cus_id);
 
-            const bankEntry = createLedgerEntry({
+          const bankEntry = createLedgerEntry({
               cus_id: bankAccountToUse.cus_id,
               opening_balance: currentBankBalance,
               debit_amount: Number(eff_bank.toFixed(2)),
@@ -2889,7 +2951,6 @@ export async function PUT(request) {
             });
             saleLog(`   🏦 Bank Debit: ${eff_bank}, Closing=${bankEntry.closing_balance}`);
             ledgerEntries.push(bankEntry);
-          }
         }
 
         // ── 4e. Cash Account DEBIT (cash payment received) ──
@@ -3077,10 +3138,28 @@ export async function PUT(request) {
 
       } // End of if (!isSkipLedger)
 
+      if (client_operation_id && idemFingerprint) {
+        const prevBal =
+          sale.previous_balance != null
+            ? parseFloat(sale.previous_balance)
+            : parseFloat(existingSale.previous_balance || 0);
+        const idemSnapshot = {
+          ...sale,
+          customer,
+          previous_balance: prevBal,
+          previous_customer_balance: prevBal,
+        };
+        await completeSalePutIdempotencyInTransaction(tx, client_operation_id, idemSnapshot);
+      }
+
       return sale;
     }, {
       timeout: 120000 // 120 seconds timeout
     });
+
+    if (result?.__cached) {
+      return NextResponse.json(result.body);
+    }
 
     // Recalculate balances chronologically for all affected accounts synchronously with retry
     const recalcStartDate = existingSale?.created_at && existingSale.created_at < targetCreatedAt
@@ -3160,15 +3239,22 @@ export async function PUT(request) {
       }
     }
 
-    return NextResponse.json({
+    const responsePayload = {
       ...result,
       customer: freshCustomer || result.customer,
       previous_balance: previousCustomerBalance,
       previous_customer_balance: previousCustomerBalance,
-    });
+    };
+
+    return NextResponse.json(responsePayload);
   } catch (error) {
+    if (error instanceof SalePutIdempotencyError || error?.name === 'SalePutIdempotencyError') {
+      return NextResponse.json({ error: error.message }, { status: error.status || 409 });
+    }
     console.error('Error updating sale:', error);
     return NextResponse.json({ error: 'Failed to update sale', details: error.message }, { status: 500 });
+  } finally {
+    await releaseSalePutIdempotencyLock(idempotencyLockName);
   }
 }
 
