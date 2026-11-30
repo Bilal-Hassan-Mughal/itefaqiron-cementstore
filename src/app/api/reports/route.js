@@ -563,7 +563,14 @@ async function getCashReport(startDate, endDate) {
           cus_phone_no: true,
           customer_category: true
         }
-      }
+      },
+      updated_by_user: {
+        select: {
+          user_id: true,
+          full_name: true,
+          role: true,
+        },
+      },
     },
     orderBy: [
       { created_at: 'asc' },

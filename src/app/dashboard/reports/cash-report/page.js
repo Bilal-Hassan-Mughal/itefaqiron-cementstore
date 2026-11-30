@@ -1,7 +1,7 @@
 'use client';
 
 import { TailwindDateInput } from '../../components/date-filter-input';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import {
   ArrowLeft,
   Download,
@@ -18,7 +18,8 @@ import {
   FileText,
   DollarSign,
   Star,
-  X
+  X,
+  UserCircle,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import DashboardLayout from '../../components/dashboard-layout';
@@ -32,6 +33,21 @@ const fmtAmt = (val) => {
   const n = parseFloat(val || 0);
   if (n % 1 === 0) return n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
   return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+
+const formatUserRoleLabel = (role) => {
+  if (!role) return '';
+  return String(role)
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
+const getPostedBySearchText = (entry) => {
+  const u = entry?.updated_by_user;
+  if (!u) return '';
+  const role = formatUserRoleLabel(u.role);
+  return `${u.full_name || ''} ${role}`.trim().toLowerCase();
 };
 
 // Map ledger amounts to correct debit/credit columns based on entry values
@@ -63,6 +79,7 @@ export default function CashReport() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState('desc'); // 'desc' (newest first) or 'asc' (oldest first)
   const [typeFilter, setTypeFilter] = useState('ALL'); // 'ALL', 'DEBIT', 'CREDIT'
+  const [postedByFilter, setPostedByFilter] = useState('ALL'); // ALL | user_id | none
   const [highlightedRowIds, setHighlightedRowIds] = useState(new Set());
   const [onlyHighlighted, setOnlyHighlighted] = useState(false);
   const [selectedEntryId, setSelectedEntryId] = useState(null);
@@ -113,6 +130,7 @@ export default function CashReport() {
           });
         }
         setReportData(filteredData);
+        setPostedByFilter('ALL');
       }
     } catch (error) {
       console.error('Error fetching cash report:', error);
@@ -162,11 +180,13 @@ export default function CashReport() {
     if (!reportData) return;
     let csv = 'CASH BOOK REPORT\n';
     csv += `Period: ${formatDate(startDate)} to ${formatDate(endDate)}\n\n`;
-    csv += 'S.No,Date,Type,Account Title,Description,Bill No,Debit (Cash In),Credit (Cash Out),Running Balance\n';
+    csv += 'S.No,Date,Type,Account Title,Posted By,Role,Description,Bill No,Debit (Cash In),Credit (Cash Out),Running Balance\n';
     (reportData.ledgerEntries || []).forEach((entry, i) => {
       const displayAmts = getLedgerEntryDisplayAmounts(entry);
       const isDebit = displayAmts.debit > 0;
-      csv += `${i + 1},${formatDate(entry.created_at)},${isDebit ? 'Cash In' : 'Cash Out'},"${entry.customer?.cus_name || '-'}","${entry.details || '-'}","${entry.bill_no || '-'}","${formatCurrency(displayAmts.debit)}","${formatCurrency(displayAmts.credit)}","${formatCurrency(entry.closing_balance)}"\n`;
+      const poster = entry.updated_by_user?.full_name || '-';
+      const role = entry.updated_by_user?.role ? formatUserRoleLabel(entry.updated_by_user.role) : '-';
+      csv += `${i + 1},${formatDate(entry.created_at)},${isDebit ? 'Cash In' : 'Cash Out'},"${entry.customer?.cus_name || '-'}","${poster}","${role}","${entry.details || '-'}","${entry.bill_no || '-'}","${formatCurrency(displayAmts.debit)}","${formatCurrency(displayAmts.credit)}","${formatCurrency(entry.closing_balance)}"\n`;
     });
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = window.URL.createObjectURL(blob);
@@ -300,8 +320,55 @@ export default function CashReport() {
     return renderAccountLink(entry.customer, content, `title-${entry.l_id}`);
   };
 
+  const renderPostedByCell = (entry) => {
+    const u = entry.updated_by_user;
+    if (!u?.full_name) {
+      return <span className="text-slate-400">—</span>;
+    }
+    const roleLabel = formatUserRoleLabel(u.role);
+    return (
+      <div className="min-w-[6.5rem] max-w-[9rem]">
+        <div className="text-[13px] font-semibold text-slate-900 leading-snug">
+          {renderHighlightedText(u.full_name, searchQuery)}
+        </div>
+        {roleLabel ? (
+          <div className="text-[9px] font-extrabold uppercase tracking-widest text-violet-600 mt-1">
+            {renderHighlightedText(roleLabel, searchQuery)}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
   // Screen entries ordering & filtering
   const allEntries = reportData?.ledgerEntries || [];
+
+  const postedByOptions = useMemo(() => {
+    const map = new Map();
+    for (const entry of allEntries) {
+      const u = entry.updated_by_user;
+      const key = u?.user_id != null ? String(u.user_id) : 'none';
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          full_name: u?.full_name || 'Unknown / Not recorded',
+          role: u?.role || null,
+          count: 0,
+        });
+      }
+      map.get(key).count += 1;
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.full_name.localeCompare(b.full_name, undefined, { sensitivity: 'base' })
+    );
+  }, [allEntries]);
+
+  const entryMatchesPostedByFilter = (entry) => {
+    if (postedByFilter === 'ALL') return true;
+    const uid = entry.updated_by_user?.user_id;
+    if (postedByFilter === 'none') return uid == null;
+    return uid != null && String(uid) === postedByFilter;
+  };
 
   const filteredEntries = allEntries.filter((entry) => {
     const displayAmts = getLedgerEntryDisplayAmounts(entry);
@@ -309,7 +376,8 @@ export default function CashReport() {
       !searchQuery ||
       (entry.customer?.cus_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (entry.details || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (entry.bill_no || '').toString().toLowerCase().includes(searchQuery.toLowerCase());
+      (entry.bill_no || '').toString().toLowerCase().includes(searchQuery.toLowerCase()) ||
+      getPostedBySearchText(entry).includes(searchQuery.toLowerCase());
 
     const isDebit = displayAmts.debit > 0;
     const matchesType =
@@ -318,11 +386,50 @@ export default function CashReport() {
       (typeFilter === 'CREDIT' && !isDebit);
 
     const matchesHighlight = !onlyHighlighted || highlightedRowIds.has(entry.l_id);
+    const matchesPostedBy = entryMatchesPostedByFilter(entry);
 
-    return matchesSearch && matchesType && matchesHighlight;
+    return matchesSearch && matchesType && matchesHighlight && matchesPostedBy;
   });
 
   const displayedEntries = sortOrder === 'desc' ? [...filteredEntries].reverse() : filteredEntries;
+
+  const sumEntriesDebit = (entries) =>
+    entries.reduce((acc, e) => acc + getLedgerEntryDisplayAmounts(e).debit, 0);
+  const sumEntriesCredit = (entries) =>
+    entries.reduce((acc, e) => acc + getLedgerEntryDisplayAmounts(e).credit, 0);
+
+  const selectedPosterOption =
+    postedByFilter === 'ALL'
+      ? null
+      : postedByOptions.find((o) => o.key === postedByFilter) || null;
+
+  const postedByPersonEntries = useMemo(() => {
+    if (postedByFilter === 'ALL') return [];
+    return allEntries.filter((e) => entryMatchesPostedByFilter(e));
+  }, [allEntries, postedByFilter]);
+
+  const personCashIn = sumEntriesDebit(postedByPersonEntries);
+  const personCashOut = sumEntriesCredit(postedByPersonEntries);
+  const personNetFlow = personCashIn - personCashOut;
+
+  const statsCashIn = postedByFilter !== 'ALL' ? personCashIn : totalDebit;
+  const statsCashOut = postedByFilter !== 'ALL' ? personCashOut : totalCredit;
+  const statsNetFlow = postedByFilter !== 'ALL' ? personNetFlow : netCashFlow;
+
+  const visibleCashIn = sumEntriesDebit(displayedEntries);
+  const visibleCashOut = sumEntriesCredit(displayedEntries);
+  const hasExtraTableFilters = Boolean(searchQuery) || typeFilter !== 'ALL' || onlyHighlighted;
+  const footerCashIn =
+    postedByFilter !== 'ALL' && !hasExtraTableFilters ? personCashIn : visibleCashIn;
+  const footerCashOut =
+    postedByFilter !== 'ALL' && !hasExtraTableFilters ? personCashOut : visibleCashOut;
+
+  const posterStatsSubtitle =
+    selectedPosterOption != null
+      ? `${selectedPosterOption.full_name}${
+          selectedPosterOption.role ? ` (${formatUserRoleLabel(selectedPosterOption.role)})` : ''
+        } · ${postedByPersonEntries.length} entries in period`
+      : '';
 
   useEffect(() => {
     if (selectedEntryId && !displayedEntries.some((e) => e.l_id === selectedEntryId)) {
@@ -364,9 +471,9 @@ export default function CashReport() {
 
   return (
     <DashboardLayout>
-      <div className="h-full flex flex-col bg-slate-100 print:bg-white overflow-hidden">
+      <div className="h-full flex flex-col bg-[#eef2f6] print:bg-white overflow-hidden">
         {/* Screen Header */}
-        <div className="flex-shrink-0 bg-gradient-to-r from-emerald-800 via-emerald-700 to-teal-800 text-white px-6 py-4 shadow-md print:hidden">
+        <div className="flex-shrink-0 bg-gradient-to-br from-slate-900 via-emerald-950 to-slate-900 text-white px-4 sm:px-6 py-4 shadow-md border-b border-white/5 print:hidden">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center space-x-4">
               <button
@@ -380,8 +487,8 @@ export default function CashReport() {
                   <Banknote className="w-6 h-6 text-emerald-200" />
                 </div>
                 <div>
-                  <h1 className="text-2xl font-extrabold tracking-tight">Cash Book Report</h1>
-                  <p className="text-emerald-100/80 text-xs font-medium mt-0.5">Comprehensive cash inflows, outflows and running ledger</p>
+                  <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">Cash Book Report</h1>
+                  <p className="text-slate-300 text-[11px] font-medium mt-0.5">Cash inflows, outflows, and running balance</p>
                 </div>
               </div>
             </div>
@@ -405,8 +512,8 @@ export default function CashReport() {
         </div>
 
         {/* Filters & Control Toolbar */}
-        <div className="flex-shrink-0 bg-white border-b border-slate-200 px-6 py-3.5 shadow-sm print:hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex-shrink-0 bg-white/95 backdrop-blur-sm border-b border-slate-200/80 px-4 sm:px-6 py-3.5 shadow-sm print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 max-w-[100%]">
             {/* Left: Date Selector & Quick Presets */}
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center bg-slate-50 border border-slate-300 rounded-xl p-1.5 shadow-inner">
@@ -505,6 +612,26 @@ export default function CashReport() {
                   </button>
                 )}
 
+                <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl pl-2 pr-1 py-0.5 shadow-xs max-w-[min(100%,16rem)]">
+                  <UserCircle className="w-4 h-4 text-violet-600 shrink-0" aria-hidden />
+                  <select
+                    value={postedByFilter}
+                    onChange={(e) => setPostedByFilter(e.target.value)}
+                    title="Filter by staff who posted this cash entry"
+                    className="w-full min-w-0 bg-transparent border-0 text-xs font-semibold text-slate-800 py-1 pr-6 focus:ring-0 focus:outline-none cursor-pointer"
+                  >
+                    <option value="ALL">Posted by: All staff</option>
+                    {postedByOptions.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.full_name}
+                        {opt.role ? ` (${formatUserRoleLabel(opt.role)})` : ''}
+                        {' — '}
+                        {opt.count} {opt.count === 1 ? 'entry' : 'entries'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 {/* Sort Order Toggle */}
                 <button
                   onClick={() => setSortOrder(prev => prev === 'desc' ? 'asc' : 'desc')}
@@ -521,8 +648,8 @@ export default function CashReport() {
 
         {/* Report Body (Full Width Container) */}
         {reportData ? (
-          <div className="flex-1 overflow-auto p-4 sm:p-6 print:p-0 print:overflow-visible">
-            <div className="w-full space-y-4">
+          <div className="flex-1 overflow-auto p-4 sm:p-5 lg:p-6 print:p-0 print:overflow-visible">
+            <div className="w-full max-w-[1920px] mx-auto space-y-4 sm:space-y-5">
 
               {/* Print Only Header */}
               <div className="hidden print:block border-b-2 border-slate-900 pb-4 mb-4">
@@ -538,68 +665,127 @@ export default function CashReport() {
                 </div>
               </div>
 
-              {/* 5 Stats Summary Cards (Screen View) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 print:hidden">
-                {/* 1. Opening Balance */}
-                <div className="bg-gradient-to-br from-blue-100 to-indigo-200 text-indigo-900 rounded-2xl p-4 shadow-sm border border-blue-200/60 relative overflow-hidden">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-500">Opening Balance (b/f)</p>
-                    <div className="p-1.5 bg-indigo-200/60 rounded-lg">
-                      <Banknote className="w-4 h-4 text-indigo-600" />
+              {postedByFilter !== 'ALL' && selectedPosterOption && (
+                <div className="print:hidden rounded-2xl border border-violet-200/90 bg-white shadow-sm ring-1 ring-violet-100/80 px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                    <div className="p-2 rounded-xl bg-violet-100/80 shrink-0">
+                      <UserCircle className="w-5 h-5 text-violet-700" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-violet-500">Posted by</p>
+                      <p className="text-sm font-bold text-violet-950 truncate">{posterStatsSubtitle}</p>
                     </div>
                   </div>
-                  <p className="text-2xl font-black tracking-tight mt-2">Rs. {formatCurrency(openingBalance)}</p>
-                  <p className="text-[11px] text-indigo-400 mt-1 font-medium">Starting Balance</p>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-semibold tabular-nums sm:justify-end">
+                    <span className="text-emerald-700">
+                      Cash In{' '}
+                      <span className="text-sm font-black text-emerald-800">Rs. {formatCurrency(personCashIn)}</span>
+                    </span>
+                    <span className="text-rose-700">
+                      Cash Out{' '}
+                      <span className="text-sm font-black text-rose-800">Rs. {formatCurrency(personCashOut)}</span>
+                    </span>
+                    <span className="text-violet-800">
+                      Net{' '}
+                      <span className="text-sm font-black text-violet-900">
+                        {personNetFlow >= 0 ? '+' : ''}Rs. {formatCurrency(personNetFlow)}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* 5 Stats Summary Cards (Screen View) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 sm:gap-3.5 print:hidden">
+                {/* 1. Opening Balance */}
+                <div className="rounded-2xl p-4 shadow-sm border border-sky-200/70 bg-gradient-to-br from-sky-50 via-white to-sky-100/50 ring-1 ring-sky-100/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-extrabold uppercase tracking-widest text-sky-600/90">Opening Balance (b/f)</p>
+                    <div className="p-1.5 rounded-lg bg-sky-100/90 text-sky-700">
+                      <Banknote className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <p className="text-xl sm:text-2xl font-black tracking-tight mt-2.5 tabular-nums text-slate-900">
+                    <span className="text-sm font-bold text-slate-500 mr-1">Rs.</span>
+                    {formatCurrency(openingBalance)}
+                  </p>
+                  <p className="text-[10px] text-sky-600/80 mt-1.5 font-semibold">Starting Balance</p>
                 </div>
 
                 {/* 2. Total Cash Receipts */}
-                <div className="bg-gradient-to-br from-emerald-100 to-teal-200 text-teal-900 rounded-2xl p-4 shadow-sm border border-emerald-200/60 relative overflow-hidden">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-teal-500">Total Cash In (Debit)</p>
-                    <div className="p-1.5 bg-teal-200/60 rounded-lg">
-                      <TrendingUp className="w-4 h-4 text-teal-600" />
+                <div className="rounded-2xl p-4 shadow-sm border border-emerald-200/70 bg-gradient-to-br from-emerald-50 via-white to-emerald-100/40 ring-1 ring-emerald-100/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-extrabold uppercase tracking-widest text-emerald-700/90">Total Cash In (Debit)</p>
+                    <div className="p-1.5 rounded-lg bg-emerald-100/90 text-emerald-700">
+                      <TrendingUp className="w-4 h-4" />
                     </div>
                   </div>
-                  <p className="text-2xl font-black tracking-tight mt-2">Rs. {formatCurrency(totalDebit)}</p>
-                  <p className="text-[11px] text-teal-400 mt-1 font-medium">Receipts & Inflows</p>
+                  <p className="text-xl sm:text-2xl font-black tracking-tight mt-2.5 tabular-nums text-emerald-900">
+                    <span className="text-sm font-bold text-emerald-600/80 mr-1">Rs.</span>
+                    {formatCurrency(statsCashIn)}
+                  </p>
+                  <p className="text-[10px] text-emerald-700/75 mt-1.5 font-semibold">
+                    {postedByFilter !== 'ALL' ? 'Selected staff cash in' : 'Receipts & Inflows'}
+                  </p>
                 </div>
 
                 {/* 3. Total Cash Payments */}
-                <div className="bg-gradient-to-br from-rose-100 to-red-200 text-red-900 rounded-2xl p-4 shadow-sm border border-rose-200/60 relative overflow-hidden">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-rose-500">Total Cash Out (Credit)</p>
-                    <div className="p-1.5 bg-rose-200/60 rounded-lg">
-                      <TrendingDown className="w-4 h-4 text-rose-600" />
+                <div className="rounded-2xl p-4 shadow-sm border border-rose-200/70 bg-gradient-to-br from-rose-50 via-white to-rose-100/40 ring-1 ring-rose-100/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-extrabold uppercase tracking-widest text-rose-700/90">Total Cash Out (Credit)</p>
+                    <div className="p-1.5 rounded-lg bg-rose-100/90 text-rose-700">
+                      <TrendingDown className="w-4 h-4" />
                     </div>
                   </div>
-                  <p className="text-2xl font-black tracking-tight mt-2">Rs. {formatCurrency(totalCredit)}</p>
-                  <p className="text-[11px] text-rose-400 mt-1 font-medium">Payments & Outflows</p>
+                  <p className="text-xl sm:text-2xl font-black tracking-tight mt-2.5 tabular-nums text-rose-900">
+                    <span className="text-sm font-bold text-rose-600/80 mr-1">Rs.</span>
+                    {formatCurrency(statsCashOut)}
+                  </p>
+                  <p className="text-[10px] text-rose-700/75 mt-1.5 font-semibold">
+                    {postedByFilter !== 'ALL' ? 'Selected staff cash out' : 'Payments & Outflows'}
+                  </p>
                 </div>
 
                 {/* 4. Net Cash Flow */}
-                <div className="bg-gradient-to-br from-purple-100 to-violet-200 text-violet-900 rounded-2xl p-4 shadow-sm border border-purple-200/60 relative overflow-hidden">
-                  <div className="flex items-center justify-between">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-violet-500">Net Cash Flow</p>
-                    <div className="p-1.5 bg-violet-200/60 rounded-lg">
-                      <DollarSign className="w-4 h-4 text-violet-600" />
+                <div className="rounded-2xl p-4 shadow-sm border border-violet-200/70 bg-gradient-to-br from-violet-50 via-white to-violet-100/40 ring-1 ring-violet-100/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-extrabold uppercase tracking-widest text-violet-700/90">Net Cash Flow</p>
+                    <div className="p-1.5 rounded-lg bg-violet-100/90 text-violet-700">
+                      <DollarSign className="w-4 h-4" />
                     </div>
                   </div>
-                  <p className="text-2xl font-black tracking-tight mt-2">
-                    {netCashFlow >= 0 ? '+' : ''}Rs. {formatCurrency(netCashFlow)}
+                  <p className="text-xl sm:text-2xl font-black tracking-tight mt-2.5 tabular-nums text-violet-950">
+                    <span className="text-sm font-bold text-violet-600/80 mr-1">{statsNetFlow >= 0 ? '+' : ''}Rs.</span>
+                    {formatCurrency(statsNetFlow)}
                   </p>
-                  <p className="text-[11px] text-violet-400 mt-1 font-medium">Receipts − Payments</p>
+                  <p className="text-[10px] text-violet-700/75 mt-1.5 font-semibold">
+                    {postedByFilter !== 'ALL' ? 'Selected staff net flow' : 'Receipts − Payments'}
+                  </p>
                 </div>
 
                 {/* 5. Closing Balance */}
-                <div className={`bg-gradient-to-br ${closingBalance >= 0 ? 'from-slate-100 to-slate-200' : 'from-amber-100 to-red-200'} ${closingBalance >= 0 ? 'text-slate-800' : 'text-red-900'} rounded-2xl p-4 shadow-sm border border-slate-200/60 relative overflow-hidden`}>
-                  <div className="flex items-center justify-between">
-                    <p className={`text-[11px] font-bold uppercase tracking-wider ${closingBalance >= 0 ? 'text-slate-500' : 'text-red-500'}`}>Closing Balance</p>
-                    <div className={`p-1.5 ${closingBalance >= 0 ? 'bg-slate-300/60' : 'bg-red-200/60'} rounded-lg`}>
-                      <Banknote className={`w-4 h-4 ${closingBalance >= 0 ? 'text-slate-600' : 'text-red-600'}`} />
+                <div
+                  className={`rounded-2xl p-4 shadow-sm ring-1 ${
+                    closingBalance >= 0
+                      ? 'border border-slate-200/80 bg-gradient-to-br from-slate-50 via-white to-slate-100/80 ring-slate-200/50'
+                      : 'border border-red-200/80 bg-gradient-to-br from-red-50 via-white to-red-100/40 ring-red-100/60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className={`text-[10px] font-extrabold uppercase tracking-widest ${closingBalance >= 0 ? 'text-slate-600' : 'text-red-600'}`}>
+                      Closing Balance
+                    </p>
+                    <div className={`p-1.5 rounded-lg ${closingBalance >= 0 ? 'bg-slate-200/80 text-slate-700' : 'bg-red-100 text-red-700'}`}>
+                      <Banknote className="w-4 h-4" />
                     </div>
                   </div>
-                  <p className="text-2xl font-black tracking-tight mt-2">Rs. {formatCurrency(closingBalance)}</p>
-                  <p className={`text-[11px] ${closingBalance >= 0 ? 'text-slate-400' : 'text-red-400'} mt-1 font-medium`}>Net Running Balance</p>
+                  <p className={`text-xl sm:text-2xl font-black tracking-tight mt-2.5 tabular-nums ${closingBalance >= 0 ? 'text-slate-900' : 'text-red-900'}`}>
+                    <span className={`text-sm font-bold mr-1 ${closingBalance >= 0 ? 'text-slate-500' : 'text-red-600/80'}`}>Rs.</span>
+                    {formatCurrency(closingBalance)}
+                  </p>
+                  <p className={`text-[10px] mt-1.5 font-semibold ${closingBalance >= 0 ? 'text-slate-500' : 'text-red-600/80'}`}>
+                    {postedByFilter !== 'ALL' ? 'Whole cash book (unchanged)' : 'Net Running Balance'}
+                  </p>
                 </div>
               </div>
 
@@ -611,41 +797,43 @@ export default function CashReport() {
                       <td className="p-2 font-bold border-r border-slate-900 bg-slate-100 w-1/4">Opening Balance (b/f):</td>
                       <td className="p-2 text-right border-r border-slate-900 w-1/4 font-black">{formatCurrency(openingBalance)}</td>
                       <td className="p-2 font-bold border-r border-slate-900 bg-slate-100 w-1/4">Total Cash In (Debit):</td>
-                      <td className="p-2 text-right w-1/4 font-black text-emerald-800">{formatCurrency(totalDebit)}</td>
+                      <td className="p-2 text-right w-1/4 font-black text-emerald-800">{formatCurrency(statsCashIn)}</td>
                     </tr>
                     <tr>
                       <td className="p-2 font-bold border-r border-slate-900 bg-slate-100">Closing Balance:</td>
                       <td className="p-2 text-right border-r border-slate-900 font-black">{formatCurrency(closingBalance)}</td>
                       <td className="p-2 font-bold border-r border-slate-900 bg-slate-100">Total Cash Out (Credit):</td>
-                      <td className="p-2 text-right font-black text-rose-800">{formatCurrency(totalCredit)}</td>
+                      <td className="p-2 text-right font-black text-rose-800">{formatCurrency(statsCashOut)}</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
 
               {/* SCREEN CASH LEDGER LIST TABLE */}
-              <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden print:hidden">
+              <div className="bg-white border border-slate-200/90 rounded-2xl shadow-md overflow-hidden ring-1 ring-slate-200/50 print:hidden">
                 {/* Table Header Bar with Search & Counter */}
-                <div className="bg-slate-50 px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center space-x-2">
-                    <h2 className="text-sm font-bold text-slate-800 uppercase tracking-wide flex items-center gap-2">
-                      <FileText className="w-4 h-4 text-emerald-600" />
+                <div className="bg-white px-4 sm:px-5 py-3.5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center flex-wrap gap-2 min-w-0">
+                    <h2 className="text-xs sm:text-sm font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+                      <span className="p-1.5 rounded-lg bg-emerald-100 text-emerald-700">
+                        <FileText className="w-4 h-4" />
+                      </span>
                       Cash Transactions List
                     </h2>
-                    <span className="bg-emerald-100 text-emerald-800 text-xs px-2.5 py-0.5 rounded-full font-bold">
+                    <span className="bg-emerald-600 text-white text-[11px] px-2.5 py-0.5 rounded-full font-bold shadow-sm">
                       {displayedEntries.length} {displayedEntries.length === 1 ? 'entry' : 'entries'}
                     </span>
                   </div>
 
                   {/* Table Search Input */}
-                  <div className="relative w-full sm:w-72">
+                  <div className="relative w-full sm:w-80">
                     <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
-                      placeholder="Search title, details, bill #..."
+                      placeholder="Search user, details, bill #..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all"
+                      className="w-full pl-9 pr-3 py-2 bg-slate-50/80 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-400 focus:bg-white transition-all"
                     />
                   </div>
                 </div>
@@ -655,27 +843,28 @@ export default function CashReport() {
                   ref={listContainerRef}
                   tabIndex={0}
                   onKeyDown={handleListKeyDown}
-                  className="overflow-x-auto outline-none focus:ring-2 focus:ring-emerald-500/40 focus:ring-inset rounded-b-2xl"
+                  className="overflow-x-auto max-h-[min(70vh,52rem)] outline-none focus:ring-2 focus:ring-emerald-500/30 focus:ring-inset"
                   title="Click a row to select. Use ↑ ↓ arrow keys to move between entries."
                 >
-                  <table className="w-full text-xs text-left border-collapse">
+                  <table className="w-full min-w-[1100px] text-xs text-left border-collapse">
                     <thead>
-                      <tr className="bg-slate-900 text-slate-100 border-b border-slate-800 font-bold uppercase tracking-wider text-[11px]">
-                        <th className="px-3 py-3.5 w-10 text-center border-r border-slate-800" title="Click star only to mark entry">
+                      <tr className="bg-[#0f172a] text-slate-50 font-bold uppercase tracking-wider text-[10px] sm:text-[11px]">
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-2 sm:px-3 py-3.5 w-10 text-center border-r border-slate-700/80" title="Click star only to mark entry">
                           <Star className="w-3.5 h-3.5 mx-auto text-amber-400" />
                         </th>
-                        <th className="px-4 py-3.5 w-14 text-center border-r border-slate-800">#</th>
-                        <th className="px-4 py-3.5 w-28 border-r border-slate-800">Date</th>
-                        <th className="px-4 py-3.5 w-28 border-r border-slate-800 text-center">Type</th>
-                        <th className="px-4 py-3.5 border-r border-slate-800">Account Title</th>
-                        <th className="px-4 py-3.5 border-r border-slate-800">Description</th>
-                        <th className="px-4 py-3.5 w-28 border-r border-slate-800">Bill / Ref</th>
-                        <th className="px-4 py-3.5 w-36 text-right border-r border-slate-800 text-emerald-400 text-sm">Cash In (Dr)</th>
-                        <th className="px-4 py-3.5 w-36 text-right border-r border-slate-800 text-rose-400 text-sm">Cash Out (Cr)</th>
-                        <th className="px-4 py-3.5 w-36 text-right text-blue-400 text-sm">Balance</th>
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-3 py-3.5 w-12 text-center border-r border-slate-700/80">#</th>
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-3 py-3.5 w-[6.5rem] border-r border-slate-700/80 whitespace-nowrap">Date</th>
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-3 py-3.5 w-28 text-center border-r border-slate-700/80">Type</th>
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-3 py-3.5 min-w-[7rem] border-r border-slate-700/80">Account Title</th>
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-3 py-3.5 min-w-[12rem] border-r border-slate-700/80">Description</th>
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-3 py-3.5 w-32 border-r border-slate-700/80">Posted By</th>
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-3 py-3.5 w-24 border-r border-slate-700/80">Bill / Ref</th>
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-3 py-3.5 w-32 text-right border-r border-slate-700/80 text-emerald-300">Cash In (Dr)</th>
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-3 py-3.5 w-32 text-right border-r border-slate-700/80 text-rose-300">Cash Out (Cr)</th>
+                        <th className="sticky top-0 z-10 bg-[#0f172a] px-3 py-3.5 w-32 text-right text-sky-300">Balance</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-100/90">
 
                       {/* Opening Balance Row at Top for Ascending View */}
                       {sortOrder === 'asc' && reportData.ledgerEntries && (
@@ -688,7 +877,7 @@ export default function CashReport() {
                               Opening
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-blue-900 font-bold border-r border-blue-100" colSpan={3}>
+                          <td className="px-4 py-3 text-blue-900 font-bold border-r border-blue-100" colSpan={4}>
                             Opening Balance Brought Forward (b/f)
                           </td>
                           <td className="px-4 py-3 text-right border-r border-blue-100 text-slate-400">—</td>
@@ -719,15 +908,15 @@ export default function CashReport() {
                             onClick={() => selectEntry(entry.l_id)}
                             className={`cursor-pointer transition-colors outline-none ${
                               isSelected
-                                ? 'ring-2 ring-inset ring-blue-400 bg-blue-50/90'
+                                ? 'ring-2 ring-inset ring-sky-400/80 bg-sky-50/95'
                                 : isHighlighted
-                                ? 'bg-amber-100/90 hover:bg-amber-200/90 border-l-4 border-l-amber-500 font-medium'
+                                ? 'bg-amber-50 hover:bg-amber-100/90 border-l-[3px] border-l-amber-500'
                                 : index % 2 === 0
-                                ? 'bg-white hover:bg-slate-100/80'
-                                : 'bg-slate-50/50 hover:bg-slate-100/80'
-                            } ${isSelected && isHighlighted ? 'border-l-4 border-l-amber-500' : ''}`}
+                                ? 'bg-white hover:bg-slate-50'
+                                : 'bg-slate-50/70 hover:bg-slate-100/60'
+                            } ${isSelected && isHighlighted ? 'border-l-[3px] border-l-amber-500' : ''}`}
                           >
-                            <td className="px-3 py-3 text-center border-r border-slate-100/80">
+                            <td className="px-2 sm:px-3 py-3.5 text-center border-r border-slate-100/90">
                               <button
                                 type="button"
                                 onClick={(e) => toggleHighlightRow(entry.l_id, e)}
@@ -741,50 +930,57 @@ export default function CashReport() {
                                 />
                               </button>
                             </td>
-                            <td className="px-4 py-3 text-center font-medium text-slate-500 border-r border-slate-100/80">{sno}</td>
-                            <td className="px-4 py-3 text-slate-800 font-semibold whitespace-nowrap border-r border-slate-100/80">{formatDate(entry.created_at)}</td>
-                            <td className="px-4 py-3 text-center border-r border-slate-100/80">
+                            <td className="px-3 py-3.5 text-center text-[11px] font-semibold text-slate-500 border-r border-slate-100/90">{sno}</td>
+                            <td className="px-3 py-3.5 text-slate-800 font-semibold whitespace-nowrap border-r border-slate-100/90">{formatDate(entry.created_at)}</td>
+                            <td className="px-3 py-3.5 text-center border-r border-slate-100/90">
                               {isDebit ? (
-                                <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide shadow-2xs">
-                                  <PlusCircle className="w-3 h-3 text-emerald-600" /> Cash In
+                                <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200/90 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wide">
+                                  <PlusCircle className="w-3 h-3 text-emerald-600 shrink-0" /> Cash In
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide shadow-2xs">
-                                  <MinusCircle className="w-3 h-3 text-rose-600" /> Cash Out
+                                <span className="inline-flex items-center gap-1 bg-rose-50 text-rose-800 border border-rose-200/90 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wide">
+                                  <MinusCircle className="w-3 h-3 text-rose-600 shrink-0" /> Cash Out
                                 </span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-slate-900 font-bold border-r border-slate-100/80">
+                            <td className="px-3 py-3.5 text-slate-900 font-bold border-r border-slate-100/90">
                               {renderAccountTitleCell(entry)}
                             </td>
-                            <td className="px-4 py-3 text-slate-600 border-r border-slate-100/80 max-w-sm leading-relaxed" title={entry.details || '-'}>
+                            <td className="px-3 py-3.5 text-slate-600 text-[11px] sm:text-xs border-r border-slate-100/90 max-w-md leading-relaxed" title={entry.details || '-'}>
                               {renderDescriptionWithBoldAccounts(entry, searchQuery)}
                             </td>
-                            <td className="px-4 py-3 border-r border-slate-100/80 font-medium">
+                            <td className="px-3 py-3.5 border-r border-slate-100/90 align-top">
+                              {renderPostedByCell(entry)}
+                            </td>
+                            <td className="px-3 py-3.5 border-r border-slate-100/90 font-medium align-top">
                               {entry.bill_no ? (
-                                <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200 font-mono text-[11px]">
+                                <span className="inline-block bg-slate-100/90 text-slate-700 px-2 py-0.5 rounded-md border border-slate-200/90 font-mono text-[10px]">
                                   #{renderHighlightedText(entry.bill_no, searchQuery)}
                                 </span>
                               ) : (
-                                <span className="text-slate-400">—</span>
+                                <span className="text-slate-300">—</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right font-bold border-r border-slate-100/80 tabular-nums">
+                            <td className="px-3 py-3.5 text-right border-r border-slate-100/90 tabular-nums align-top">
                               {displayAmts.debit > 0 ? (
-                                <span className="text-emerald-700 font-black text-base">Rs. {formatCurrency(displayAmts.debit)}</span>
+                                <span className="text-emerald-700 font-black text-sm sm:text-base whitespace-nowrap">
+                                  Rs. {formatCurrency(displayAmts.debit)}
+                                </span>
                               ) : (
                                 <span className="text-slate-300">—</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right font-bold border-r border-slate-100/80 tabular-nums">
+                            <td className="px-3 py-3.5 text-right border-r border-slate-100/90 tabular-nums align-top">
                               {displayAmts.credit > 0 ? (
-                                <span className="text-rose-700 font-black text-base">Rs. {formatCurrency(displayAmts.credit)}</span>
+                                <span className="text-rose-700 font-black text-sm sm:text-base whitespace-nowrap">
+                                  Rs. {formatCurrency(displayAmts.credit)}
+                                </span>
                               ) : (
                                 <span className="text-slate-300">—</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right font-bold tabular-nums">
-                              <span className={`font-black text-base ${balance >= 0 ? 'text-blue-700' : 'text-rose-700'}`}>
+                            <td className="px-3 py-3.5 text-right tabular-nums align-top">
+                              <span className={`font-black text-sm sm:text-base whitespace-nowrap ${balance >= 0 ? 'text-sky-800' : 'text-rose-700'}`}>
                                 Rs. {formatCurrency(balance)}
                               </span>
                             </td>
@@ -803,7 +999,7 @@ export default function CashReport() {
                               Opening
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-blue-900 font-bold border-r border-blue-100" colSpan={3}>
+                          <td className="px-4 py-3 text-blue-900 font-bold border-r border-blue-100" colSpan={4}>
                             Opening Balance Brought Forward (b/f)
                           </td>
                           <td className="px-4 py-3 text-right border-r border-blue-100 text-slate-400">—</td>
@@ -817,7 +1013,7 @@ export default function CashReport() {
                       {/* Empty State */}
                       {displayedEntries.length === 0 && (
                         <tr>
-                          <td colSpan="10" className="px-6 py-12 text-center">
+                          <td colSpan="11" className="px-6 py-12 text-center">
                             <div className="max-w-sm mx-auto">
                               <Search className="w-10 h-10 text-slate-300 mx-auto mb-2" />
                               <p className="text-slate-700 font-bold">No Cash Transactions Found</p>
@@ -830,17 +1026,19 @@ export default function CashReport() {
 
                     {/* Table Footer Totals */}
                     <tfoot>
-                      <tr className="bg-slate-900 text-white font-extrabold text-xs">
-                        <td colSpan="7" className="px-4 py-3.5 text-right uppercase tracking-wider border-r border-slate-800 text-slate-300">
-                          Total Period Summary ({displayedEntries.length} Visible / {reportData.ledgerEntries.length} Total)
+                      <tr className="bg-[#0f172a] text-white font-extrabold text-[11px] border-t border-slate-700">
+                        <td colSpan="8" className="px-4 py-3.5 text-right uppercase tracking-wider border-r border-slate-700/80 text-slate-300">
+                          {postedByFilter !== 'ALL' && selectedPosterOption
+                            ? `Staff totals: ${selectedPosterOption.full_name} (${displayedEntries.length} rows shown)`
+                            : `Total Period Summary (${displayedEntries.length} Visible / ${reportData.ledgerEntries.length} Total)`}
                         </td>
-                        <td className="px-4 py-3.5 text-right border-r border-slate-800 tabular-nums text-emerald-400 font-black text-base">
-                          Rs. {formatCurrency(displayedEntries.reduce((acc, e) => acc + getLedgerEntryDisplayAmounts(e).debit, 0))}
+                        <td className="px-4 py-3.5 text-right border-r border-slate-700/80 tabular-nums text-emerald-300 font-black text-sm sm:text-base">
+                          Rs. {formatCurrency(footerCashIn)}
                         </td>
-                        <td className="px-4 py-3.5 text-right border-r border-slate-800 tabular-nums text-rose-400 font-black text-base">
-                          Rs. {formatCurrency(displayedEntries.reduce((acc, e) => acc + getLedgerEntryDisplayAmounts(e).credit, 0))}
+                        <td className="px-4 py-3.5 text-right border-r border-slate-700/80 tabular-nums text-rose-300 font-black text-sm sm:text-base">
+                          Rs. {formatCurrency(footerCashOut)}
                         </td>
-                        <td className="px-4 py-3.5 text-right tabular-nums text-blue-400 font-black text-base">
+                        <td className="px-4 py-3.5 text-right tabular-nums text-sky-300 font-black text-sm sm:text-base">
                           Rs. {formatCurrency(closingBalance)}
                         </td>
                       </tr>
@@ -858,6 +1056,7 @@ export default function CashReport() {
                       <th className="px-2 py-2 text-left border-r border-slate-900 w-20">Date</th>
                       <th className="px-2 py-2 text-left border-r border-slate-900">Account Title</th>
                       <th className="px-2 py-2 text-left border-r border-slate-900">Description</th>
+                      <th className="px-2 py-2 text-left border-r border-slate-900">Posted By</th>
                       <th className="px-2 py-2 text-left border-r border-slate-900 w-16">Bill</th>
                       <th className="px-2 py-2 text-right border-r border-slate-900 w-24">Debit (Dr)</th>
                       <th className="px-2 py-2 text-right border-r border-slate-900 w-24">Credit (Cr)</th>
@@ -869,7 +1068,7 @@ export default function CashReport() {
                     <tr className="bg-slate-100 font-bold">
                       <td className="px-2 py-1.5 text-center border-r border-slate-900">—</td>
                       <td className="px-2 py-1.5 border-r border-slate-900 whitespace-nowrap">{formatDate(startDate)}</td>
-                      <td className="px-2 py-1.5 border-r border-slate-900" colSpan={3}>
+                      <td className="px-2 py-1.5 border-r border-slate-900" colSpan={4}>
                         <span className="font-extrabold uppercase text-[10px]">Opening Balance (b/f)</span>
                       </td>
                       <td className="px-2 py-1.5 text-right border-r border-slate-900 text-slate-400">—</td>
@@ -877,8 +1076,8 @@ export default function CashReport() {
                       <td className="px-2 py-1.5 text-right font-black text-base tabular-nums text-blue-700">{formatCurrency(openingBalance)}</td>
                     </tr>
 
-                    {/* Always Ascending Chronological List for Print */}
-                    {(reportData.ledgerEntries || []).map((entry, index) => {
+                    {/* Always Ascending Chronological List for Print (respects on-screen filters) */}
+                    {filteredEntries.map((entry, index) => {
                       const displayAmts = getLedgerEntryDisplayAmounts(entry);
                       const balance = parseFloat(entry.closing_balance || 0);
                       return (
@@ -887,6 +1086,11 @@ export default function CashReport() {
                           <td className="px-2 py-1.5 border-r border-slate-900 whitespace-nowrap">{formatDate(entry.created_at)}</td>
                           <td className="px-2 py-1.5 border-r border-slate-900 font-semibold">{entry.customer?.cus_name || 'General Cash'}</td>
                           <td className="px-2 py-1.5 border-r border-slate-900 leading-relaxed">{renderDescriptionWithBoldAccounts(entry, '')}</td>
+                          <td className="px-2 py-1.5 border-r border-slate-900">
+                            {entry.updated_by_user?.full_name
+                              ? `${entry.updated_by_user.full_name}${entry.updated_by_user.role ? ` (${formatUserRoleLabel(entry.updated_by_user.role)})` : ''}`
+                              : '—'}
+                          </td>
                           <td className="px-2 py-1.5 border-r border-slate-900">{entry.bill_no ? `#${entry.bill_no}` : '-'}</td>
                           <td className="px-2 py-1.5 text-right border-r border-slate-900 font-black text-base tabular-nums text-emerald-800">{displayAmts.debit > 0 ? formatCurrency(displayAmts.debit) : '-'}</td>
                           <td className="px-2 py-1.5 text-right border-r border-slate-900 font-black text-base tabular-nums text-rose-800">{displayAmts.credit > 0 ? formatCurrency(displayAmts.credit) : '-'}</td>
@@ -895,9 +1099,9 @@ export default function CashReport() {
                       );
                     })}
 
-                    {(!reportData.ledgerEntries || reportData.ledgerEntries.length === 0) && (
+                    {filteredEntries.length === 0 && (
                       <tr>
-                        <td colSpan="8" className="px-6 py-8 text-center text-slate-500 font-semibold">
+                        <td colSpan="9" className="px-6 py-8 text-center text-slate-500 font-semibold">
                           No cash transactions found for the selected period
                         </td>
                       </tr>
@@ -905,9 +1109,9 @@ export default function CashReport() {
                   </tbody>
                   <tfoot>
                     <tr className="bg-slate-200 text-slate-900 font-black border-t-2 border-slate-900">
-                      <td colSpan="5" className="px-2 py-2 text-right uppercase tracking-wider border-r border-slate-900">Grand Total</td>
-                      <td className="px-2 py-2 text-right border-r border-slate-900 tabular-nums font-black text-base text-emerald-800">{formatCurrency(totalDebit)}</td>
-                      <td className="px-2 py-2 text-right border-r border-slate-900 tabular-nums font-black text-base text-rose-800">{formatCurrency(totalCredit)}</td>
+                      <td colSpan="6" className="px-2 py-2 text-right uppercase tracking-wider border-r border-slate-900">Grand Total</td>
+                      <td className="px-2 py-2 text-right border-r border-slate-900 tabular-nums font-black text-base text-emerald-800">{formatCurrency(statsCashIn)}</td>
+                      <td className="px-2 py-2 text-right border-r border-slate-900 tabular-nums font-black text-base text-rose-800">{formatCurrency(statsCashOut)}</td>
                       <td className="px-2 py-2 text-right tabular-nums font-black text-base text-blue-700">{formatCurrency(closingBalance)}</td>
                     </tr>
                   </tfoot>
