@@ -33,10 +33,9 @@ import {
   resolveEmployeeReceivableBalance,
   splitEmployeeLedgerForPayroll,
   recordEmployeeAdvanceDebit,
-  recordEmployeeAdvanceSettledFromPayroll,
-  recordEmployeePayrollBalanceRecovery,
+  recordEmployeePayrollCombinedRecovery,
+  employeeLedgerClearanceTimestamp,
   recordEmployeePayrollPayableSettlement,
-  recordEmployeePayrollSalaryPayment,
   recordEmployeePayrollUnderpaidCarry,
   recalculateEmployeeLedger,
   reverseEmployeePayrollLedgerCredits,
@@ -1290,35 +1289,48 @@ export async function POST(request) {
           );
           recoveryBudget = Math.round(recoveryBudget * 100) / 100;
           let advanceSettledOnLedger = 0;
+          const deductedAdvanceLines = [];
           for (const a of pendingBeforeClear) {
             const advAmt = parseFloat(a.amount || 0);
             const credit = Math.min(advAmt, recoveryBudget);
             if (credit <= 0.009) break;
-            await recordEmployeeAdvanceSettledFromPayroll(prisma, {
-              branchId,
-              empId,
-              empName: emp.emp_name,
-              advanceId: a.advance_id,
-              amount: credit,
-              month: m,
-              year: y,
-            });
             advanceSettledOnLedger += credit;
+            let advReason = a.reason || null;
+            if (advReason && advReason.startsWith(CLEARANCE_ADVANCE_REASON_PREFIX)) {
+              advReason = advReason.slice(CLEARANCE_ADVANCE_REASON_PREFIX.length);
+            }
+            deductedAdvanceLines.push({
+              advance_id: a.advance_id,
+              amount: credit,
+              reason: advReason,
+            });
             recoveryBudget = Math.round((recoveryBudget - credit) * 100) / 100;
           }
-          if (recoveryBudget > 0.009) {
-            await recordEmployeePayrollBalanceRecovery(prisma, {
+          const openingRecovered = recoveryBudget > 0.009 ? recoveryBudget : 0;
+          const totalRecovery = Math.round((advanceSettledOnLedger + openingRecovered) * 100) / 100;
+          clearanceSnapshot.advance_settled_on_ledger = advanceSettledOnLedger;
+          clearanceSnapshot.opening_balance_recovered = openingRecovered;
+          clearanceSnapshot.deducted_advances_on_ledger = deductedAdvanceLines;
+          let clearanceLedgerStep = 0;
+          if (totalRecovery > 0.009) {
+            await recordEmployeePayrollCombinedRecovery(prisma, {
               branchId,
               empId,
               empName: emp.emp_name,
               payrollId: currentPayrollId,
-              amount: recoveryBudget,
               month: m,
               year: y,
+              totalAmount: totalRecovery,
+              advanceLines: deductedAdvanceLines,
+              openingAmount: openingRecovered,
+              netSalary: derived.net_salary,
+              cashAmount: payment.cashAmt,
+              bankAmount: payment.bankAmt,
+              paymentReference: payment.payment_reference,
+              paymentDate: employeeLedgerClearanceTimestamp(payDate, clearanceLedgerStep),
             });
-            clearanceSnapshot.opening_balance_recovered = recoveryBudget;
+            clearanceLedgerStep += 1;
           }
-          clearanceSnapshot.advance_settled_on_ledger = advanceSettledOnLedger;
           if (ledgerPayableCredit > 0.009) {
             await recordEmployeePayrollPayableSettlement(prisma, {
               branchId,
@@ -1328,7 +1340,9 @@ export async function POST(request) {
               amount: ledgerPayableCredit,
               month: m,
               year: y,
+              paymentDate: employeeLedgerClearanceTimestamp(payDate, clearanceLedgerStep),
             });
+            clearanceLedgerStep += 1;
             clearanceSnapshot.ledger_payable_settled = ledgerPayableCredit;
           }
         } catch (e) {
@@ -1355,6 +1369,14 @@ export async function POST(request) {
           clearanceSnapshot.clearance_advance_id = clearanceAdvanceId;
           try {
             await ensureEmployeeLedgerSchema(prisma);
+            let advanceLedgerStep = 0;
+            const recoveredOnClear =
+              (parseFloat(clearanceSnapshot.advance_settled_on_ledger || 0)
+                + parseFloat(clearanceSnapshot.opening_balance_recovered || 0));
+            if (recoveredOnClear > 0.009) advanceLedgerStep += 1;
+            if (parseFloat(clearanceSnapshot.ledger_payable_settled || 0) > 0.009) {
+              advanceLedgerStep += 1;
+            }
             await recordEmployeeAdvanceDebit(prisma, {
               branchId,
               empId,
@@ -1362,7 +1384,7 @@ export async function POST(request) {
               advanceId: clearanceAdvanceId,
               amount: advanceWithSalary,
               reason: advReasonText,
-              advanceDate: payDate,
+              advanceDate: employeeLedgerClearanceTimestamp(payDate, advanceLedgerStep),
             });
           } catch (e) {
             console.error('Employee ledger (clearance advance):', e);
@@ -1389,33 +1411,6 @@ export async function POST(request) {
         } catch (e) {
           console.error('Failed to record salary ledger payment:', e);
           return NextResponse.json({ error: `Clearance saved but ledger failed: ${e.message}` }, { status: 500 });
-        }
-      }
-
-      if (currentPayrollId) {
-        try {
-          await ensureEmployeeLedgerSchema(prisma);
-          const advanceRecoveredOnLedger =
-            (clearanceSnapshot.advance_settled_on_ledger || 0)
-            + (clearanceSnapshot.opening_balance_recovered || 0);
-          await recordEmployeePayrollSalaryPayment(prisma, {
-            branchId,
-            empId,
-            empName: emp.emp_name,
-            payrollId: currentPayrollId,
-            month: m,
-            year: y,
-            netSalary: derived.net_salary,
-            totalPayable,
-            cashAmount: payment.cashAmt,
-            bankAmount: payment.bankAmt,
-            advanceRecovered: advanceRecoveredOnLedger,
-            advanceWithSalary,
-            paymentReference: payment.payment_reference,
-            paymentDate: payDate,
-          });
-        } catch (e) {
-          console.error('Employee ledger salary memo:', e);
         }
       }
 

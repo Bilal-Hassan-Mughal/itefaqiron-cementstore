@@ -1,21 +1,26 @@
 'use client';
 
-import { Box, Typography } from '@mui/material';
+import { Box, Typography, Tooltip } from '@mui/material';
 import { KeyboardArrowDown } from '@mui/icons-material';
 import { PRIMARY } from './attendanceSheetShared';
 
 export default function AttendanceCellButton({
   meta, edited, clickable, isTodayCol, isPastCol, onClick,
+  status, absentNote,
 }) {
   const isEmptyCell = clickable && (meta.label === '-' || meta.label === '—');
-  return (
+  const isAbsent = status === 'ABSENT';
+  const noteText = String(absentNote || '').trim();
+  const hasAbsentNote = isAbsent && noteText.length > 0;
+
+  const cell = (
     <Box
       component={clickable ? 'button' : 'span'}
       type={clickable ? 'button' : undefined}
       onClick={clickable ? (e) => { e.stopPropagation(); onClick?.(e); } : undefined}
       sx={{
         width: 42,
-        height: 34,
+        height: hasAbsentNote ? 38 : 34,
         mx: 'auto',
         borderRadius: '8px',
         display: 'inline-flex',
@@ -33,7 +38,9 @@ export default function AttendanceCellButton({
               : isPastCol
                 ? '1px dashed #94a3b8'
                 : '1px dashed #64748b'
-            : '1px solid transparent',
+            : hasAbsentNote
+              ? '1px solid #fca5a5'
+              : '1px solid transparent',
         transition: 'all 0.18s cubic-bezier(0.4, 0, 0.2, 1)',
         cursor: clickable ? 'pointer' : 'default',
         font: 'inherit',
@@ -51,12 +58,55 @@ export default function AttendanceCellButton({
         }),
       }}
     >
+      {hasAbsentNote && (
+        <Box
+          sx={{
+            position: 'absolute',
+            top: 3,
+            right: 4,
+            width: 5,
+            height: 5,
+            borderRadius: '50%',
+            bgcolor: '#dc2626',
+            boxShadow: '0 0 0 1px #fff',
+          }}
+        />
+      )}
       <Typography component="span" sx={{ fontSize: '0.78rem', fontWeight: 800, lineHeight: 1 }}>
         {meta.label}
       </Typography>
       {clickable && (
-        <KeyboardArrowDown sx={{ fontSize: 13, opacity: 0.35, mt: -0.1 }} />
+        <KeyboardArrowDown sx={{ fontSize: 13, opacity: hasAbsentNote ? 0.55 : 0.35, mt: -0.1 }} />
       )}
     </Box>
   );
+
+  if (hasAbsentNote) {
+    return (
+      <Tooltip
+        title={(
+          <Box sx={{ maxWidth: 260 }}>
+            <Typography sx={{ fontSize: '0.7rem', fontWeight: 800, mb: 0.35 }}>Absent — reason</Typography>
+            <Typography sx={{ fontSize: '0.75rem', lineHeight: 1.4 }}>{noteText}</Typography>
+            <Typography sx={{ fontSize: '0.65rem', color: '#cbd5e1', mt: 0.5 }}>Click to edit</Typography>
+          </Box>
+        )}
+        arrow
+        placement="top"
+        enterDelay={280}
+      >
+        {cell}
+      </Tooltip>
+    );
+  }
+
+  if (isAbsent && clickable) {
+    return (
+      <Tooltip title="Absent — click to add reason" arrow placement="top" enterDelay={400}>
+        {cell}
+      </Tooltip>
+    );
+  }
+
+  return cell;
 }

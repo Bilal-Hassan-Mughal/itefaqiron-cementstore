@@ -42,6 +42,76 @@ export function employeePayrollRecoveryBillNo(payrollId) {
   return `EMP-PAYROLL-${payrollId}-RECOVERY`;
 }
 
+/** Normalize payroll / ledger dates to YYYY-MM-DD (avoids Date#toString in SQL). */
+export function toLedgerDateYmd(value) {
+  if (value == null || value === '') return null;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    const y = value.getFullYear();
+    const mo = value.getMonth() + 1;
+    const d = value.getDate();
+    if (y < 1980 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+  const s = String(value).trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) {
+    const y = parseInt(iso[1], 10);
+    const mo = parseInt(iso[2], 10);
+    const d = parseInt(iso[3], 10);
+    if (y >= 1980 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${iso[1]}-${iso[2]}-${iso[3]}`;
+    }
+    return null;
+  }
+  const parsed = new Date(s.length <= 10 ? `${s.slice(0, 10)}T12:00:00` : s);
+  if (!Number.isNaN(parsed.getTime())) {
+    return toLedgerDateYmd(parsed);
+  }
+  return null;
+}
+
+function formatLedgerSqlDatetime(value) {
+  if (value == null) return null;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    return value.toISOString().slice(0, 19).replace('T', ' ');
+  }
+  const raw = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}$/.test(raw)) return raw;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return `${raw} 08:00:00`;
+  const ymd = toLedgerDateYmd(raw);
+  if (ymd && raw.length <= 10) return `${ymd} 08:00:00`;
+  if (ymd) return raw.slice(0, 19).replace('T', ' ');
+  return null;
+}
+
+/** Same calendar day as clearance — step orders rows: recovery → payable → new advance. */
+export function employeeLedgerClearanceTimestamp(payDate, step = 0) {
+  const day = toLedgerDateYmd(payDate) || toLedgerDateYmd(new Date());
+  const s = Math.max(0, Math.min(parseInt(step, 10) || 0, 20));
+  const totalMin = 8 * 60 + s * 3;
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return `${day} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`;
+}
+
+async function repairInvalidEmployeeLedgerDates(db, empId) {
+  const emp_id = parseInt(empId, 10);
+  if (!emp_id) return;
+  await db.$executeRawUnsafe(`
+    UPDATE employee_ledger
+    SET created_at = NOW()
+    WHERE emp_id = ${emp_id}
+      AND (
+        created_at IS NULL
+        OR created_at < '1980-01-01'
+        OR CAST(created_at AS CHAR) LIKE '0000-%'
+        OR CAST(created_at AS CHAR) REGEXP '^[A-Za-z]'
+      )
+  `);
+}
+
 export function employeePayrollPayableBillNo(payrollId) {
   return `EMP-PAYROLL-${payrollId}-PAYABLE`;
 }
@@ -219,6 +289,8 @@ export async function reconcileEmployeeLedgerForEmployee(db, empId, branchId) {
   const emp = empRows?.[0];
   if (!emp) return 0;
 
+  await repairInvalidEmployeeLedgerDates(db, emp_id);
+
   await setEmployeeOpeningBalance(db, {
     branchId,
     empId: emp_id,
@@ -236,7 +308,6 @@ export async function reconcileEmployeeLedgerForEmployee(db, empId, branchId) {
     const amt = parseFloat(a.amount || 0);
     if (amt <= 0) continue;
     const advBill = employeeAdvanceBillNo(a.advance_id);
-    const settledBill = employeeAdvanceSettledBillNo(a.advance_id);
 
     const debitRows = await db.$queryRawUnsafe(`
       SELECT 1 AS ok FROM employee_ledger WHERE emp_id = ${emp_id} AND bill_no = '${advBill}' LIMIT 1
@@ -253,37 +324,6 @@ export async function reconcileEmployeeLedgerForEmployee(db, empId, branchId) {
         reason: a.reason,
         advanceDate: a.advance_date,
       });
-    }
-
-    if (a.status === 'DEDUCTED' && !parseInt(a.payroll_id, 10)) {
-      const debitNow = await db.$queryRawUnsafe(`
-        SELECT 1 AS ok FROM employee_ledger WHERE emp_id = ${emp_id} AND bill_no = '${advBill}' LIMIT 1
-      `);
-      const creditRows = await db.$queryRawUnsafe(`
-        SELECT 1 AS ok FROM employee_ledger
-        WHERE emp_id = ${emp_id} AND bill_no IN ('${settledBill}', '${advBill}-REV')
-        LIMIT 1
-      `);
-      if (debitNow?.[0] && !creditRows?.[0]) {
-        let month = 0;
-        let year = 0;
-        if (a.advance_date) {
-          const d = new Date(a.advance_date);
-          if (!Number.isNaN(d.getTime())) {
-            month = d.getMonth() + 1;
-            year = d.getFullYear();
-          }
-        }
-        await recordEmployeeAdvanceSettledFromPayroll(db, {
-          branchId,
-          empId: emp_id,
-          empName: emp.emp_name,
-          advanceId: a.advance_id,
-          amount: amt,
-          month,
-          year,
-        });
-      }
     }
 
     if (a.status === 'CANCELLED' && hasDebit) {
@@ -309,6 +349,12 @@ export async function reconcileEmployeeLedgerForEmployee(db, empId, branchId) {
 
   await syncEmployeeReceipts(db, emp_id, branchId, emp.emp_name);
   await syncEmployeePayrollLedgerMemos(db, emp_id, branchId, emp.emp_name);
+  await refreshPayrollRecoveryParticularsFromPayrolls(db, emp_id);
+  await db.$executeRawUnsafe(`
+    DELETE FROM employee_ledger
+    WHERE emp_id = ${emp_id}
+      AND trnx_type IN ('ADVANCE_SETTLED', 'SALARY_PAYMENT')
+  `);
   const closing = await recalculateEmployeeLedger(db, emp_id);
   return closing;
 }
@@ -404,27 +450,6 @@ async function syncEmployeePayrollLedgerMemos(db, empId, branchId, empName) {
   for (const row of rows || []) {
     const snap = parseClearanceSnapshot(row.notes);
     await syncEmployeePayrollClearanceEntries(db, emp_id, branchId, empName, row, snap);
-
-    const advanceRecovered = parseFloat(
-      snap?.advance_settled_on_ledger ?? 0
-    ) + parseFloat(snap?.opening_balance_recovered ?? 0);
-    const recoveredFallback = parseFloat(row.advance_deduction || 0);
-    await recordEmployeePayrollSalaryPayment(db, {
-      branchId,
-      empId: emp_id,
-      empName,
-      payrollId: row.payroll_id,
-      month: row.month,
-      year: row.year,
-      netSalary: snap?.month_net ?? row.net_salary,
-      totalPayable: snap?.total_payable ?? snap?.amount_paid ?? row.net_salary,
-      cashAmount: snap?.cash_amount ?? 0,
-      bankAmount: snap?.bank_amount ?? 0,
-      advanceRecovered: advanceRecovered > 0 ? advanceRecovered : recoveredFallback,
-      advanceWithSalary: snap?.advance_with_salary ?? 0,
-      paymentReference: snap?.payment_reference ?? null,
-      paymentDate: row.payment_date || snap?.cleared_at || null,
-    });
   }
 }
 
@@ -435,18 +460,22 @@ async function syncEmployeePayrollClearanceEntries(db, empId, branchId, empName,
   const year = row.year;
   if (!pid) return;
 
-  const openingRec = parseFloat(snap?.opening_balance_recovered ?? 0);
-  if (openingRec > 0.009) {
-    await recordEmployeePayrollBalanceRecovery(db, {
-      branchId,
-      empId: emp_id,
-      empName,
-      payrollId: pid,
-      amount: openingRec,
-      month,
-      year,
-    });
-  }
+  await syncEmployeePayrollRecoveryLedgerEntry(db, {
+    branchId,
+    empId: emp_id,
+    empName,
+    payrollId: pid,
+    month,
+    year,
+    snap,
+    advanceDeduction: row.advance_deduction,
+    netSalary: snap?.month_net ?? row.net_salary,
+    cashAmount: snap?.cash_amount ?? 0,
+    bankAmount: snap?.bank_amount ?? 0,
+    advanceWithSalary: snap?.advance_with_salary ?? 0,
+    paymentReference: snap?.payment_reference ?? null,
+    paymentDate: row.payment_date || snap?.cleared_at || null,
+  });
 
   const payableSettled = parseFloat(snap?.ledger_payable_settled ?? 0);
   if (payableSettled > 0.009) {
@@ -459,40 +488,6 @@ async function syncEmployeePayrollClearanceEntries(db, empId, branchId, empName,
       month,
       year,
     });
-  }
-
-  const snapDeducted = Array.isArray(snap?.deducted_advances) ? snap.deducted_advances : [];
-  if (snapDeducted.length > 0) {
-    for (const d of snapDeducted) {
-      const aid = parseInt(d.advance_id ?? d.advanceId, 10);
-      const damt = parseFloat(d.amount ?? 0);
-      if (!aid || damt <= 0) continue;
-      await recordEmployeeAdvanceSettledFromPayroll(db, {
-        branchId,
-        empId: emp_id,
-        empName,
-        advanceId: aid,
-        amount: damt,
-        month,
-        year,
-      });
-    }
-  } else {
-    const advRows = await db.$queryRawUnsafe(`
-      SELECT advance_id, amount FROM employee_advances
-      WHERE emp_id = ${emp_id} AND payroll_id = ${pid} AND status = 'DEDUCTED'
-    `);
-    for (const a of advRows || []) {
-      await recordEmployeeAdvanceSettledFromPayroll(db, {
-        branchId,
-        empId: emp_id,
-        empName,
-        advanceId: a.advance_id,
-        amount: a.amount,
-        month,
-        year,
-      });
-    }
   }
 
   let underpaid = parseFloat(snap?.salary_underpaid_carry ?? 0);
@@ -514,6 +509,9 @@ async function syncEmployeePayrollClearanceEntries(db, empId, branchId, empName,
       year,
     });
   }
+
+  const payDay = row.payment_date || snap?.advance_with_salary_date;
+  await alignPayrollClearanceLedgerOrder(db, emp_id, pid, payDay, snap);
 }
 
 export async function syncEmployeeLedgerBalanceColumn(db, empId) {
@@ -539,9 +537,8 @@ async function appendEmployeeLedgerEntry(db, {
   const billSql = bill_no ? `'${String(bill_no).replace(/'/g, "''")}'` : 'NULL';
   const detSql = details ? `'${String(details).replace(/'/g, "''")}'` : 'NULL';
   const trnxSql = String(trnx_type || 'ENTRY').replace(/'/g, "''");
-  const ts = created_at
-    ? `'${created_at instanceof Date ? created_at.toISOString().slice(0, 19).replace('T', ' ') : String(created_at).slice(0, 19)}'`
-    : 'NOW()';
+  const dtSql = created_at ? formatLedgerSqlDatetime(created_at) : null;
+  const ts = dtSql ? `'${dtSql}'` : 'NOW()';
 
   await db.$executeRawUnsafe(`
     INSERT INTO employee_ledger (
@@ -748,6 +745,7 @@ export async function recordEmployeePayrollPayableSettlement(db, {
   amount,
   month,
   year,
+  paymentDate = null,
 }) {
   const amt = parseFloat(amount || 0);
   if (amt <= 0) return;
@@ -764,6 +762,7 @@ export async function recordEmployeePayrollPayableSettlement(db, {
     details: `Company balance paid with salary ${month}/${year} — ${empName || 'Employee'}`,
     debit_amount: amt,
     credit_amount: 0,
+    created_at: paymentDate || new Date(),
   });
 }
 
@@ -793,6 +792,390 @@ export async function recordEmployeePayrollUnderpaidCarry(db, {
     debit_amount: 0,
     credit_amount: amt,
   });
+}
+
+const LEDGER_MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function formatLedgerMoney(amount) {
+  const n = Math.round(parseFloat(amount || 0) * 100) / 100;
+  return `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function buildPayrollRecoveryDetails({
+  month,
+  year,
+  totalAmount,
+  advanceLines = [],
+  openingAmount = 0,
+}) {
+  const m = parseInt(month, 10);
+  const period = `${LEDGER_MONTH_NAMES[m - 1] || m} ${year}`;
+  const total = parseFloat(totalAmount || 0);
+  const openAmt = parseFloat(openingAmount || 0);
+  const advanceAmt = (advanceLines || []).reduce(
+    (s, line) => s + parseFloat(line.amount ?? 0),
+    0,
+  );
+
+  const parts = [
+    `${period} salary`,
+    `Total ${formatLedgerMoney(total)}`,
+  ];
+  if (advanceAmt > 0.009) {
+    parts.push(`Advance ${formatLedgerMoney(advanceAmt)}`);
+  }
+  if (openAmt > 0.009) {
+    parts.push(`Opening deduction ${formatLedgerMoney(openAmt)}`);
+  }
+  return parts.join(' · ');
+}
+
+function isSimplePayrollRecoveryDetails(text) {
+  const s = String(text || '').trim();
+  return /^\w+ \d{4} salary · Total /.test(s) && !/Total deducted from salary/i.test(s);
+}
+
+/** Fast path: fix recovery particulars text only (no full reconcile). */
+export async function refreshPayrollRecoveryParticularsOnly(db, empId) {
+  const emp_id = parseInt(empId, 10);
+  if (!emp_id) return;
+  await refreshPayrollRecoveryParticularsFromPayrolls(db, emp_id);
+}
+
+/** Rewrite stored particulars for every salary recovery row (fixes legacy long text). */
+async function refreshPayrollRecoveryParticularsFromPayrolls(db, empId) {
+  const emp_id = parseInt(empId, 10);
+  if (!emp_id) return;
+
+  const rows = await db.$queryRawUnsafe(`
+    SELECT el_id, bill_no, credit_amount, details FROM employee_ledger
+    WHERE emp_id = ${emp_id} AND trnx_type = 'PAYROLL_RECOVERY'
+  `);
+
+  for (const el of rows || []) {
+    const billNo = String(el.bill_no || '');
+    const pidMatch = billNo.match(/^EMP-PAYROLL-(\d+)-RECOVERY$/);
+    const credit = parseFloat(el.credit_amount || 0);
+    if (!pidMatch || credit <= 0.009) continue;
+
+    const pid = parseInt(pidMatch[1], 10);
+    const payrollRows = await db.$queryRawUnsafe(`
+      SELECT month, year, notes, advance_deduction FROM payrolls
+      WHERE payroll_id = ${pid} AND emp_id = ${emp_id} LIMIT 1
+    `);
+    const payroll = payrollRows?.[0];
+    const snap = parseClearanceSnapshot(payroll?.notes);
+
+    let advanceLines = [];
+    if (Array.isArray(snap?.deducted_advances_on_ledger) && snap.deducted_advances_on_ledger.length) {
+      advanceLines = [...snap.deducted_advances_on_ledger];
+    } else if (Array.isArray(snap?.deducted_advances)) {
+      advanceLines = [...snap.deducted_advances];
+    } else {
+      const advRows = await db.$queryRawUnsafe(`
+        SELECT advance_id, amount FROM employee_advances
+        WHERE emp_id = ${emp_id} AND payroll_id = ${pid} AND status = 'DEDUCTED'
+      `);
+      advanceLines = (advRows || []).map((a) => ({
+        advance_id: a.advance_id,
+        amount: parseFloat(a.amount || 0),
+      }));
+    }
+
+    const { total, openingRec, advanceLines: lines } = resolvePayrollRecoveryAmounts(
+      snap || {},
+      payroll?.advance_deduction ?? credit,
+      advanceLines,
+    );
+    const details = buildPayrollRecoveryDetails({
+      month: payroll?.month ?? 0,
+      year: payroll?.year ?? 0,
+      totalAmount: total > 0.009 ? total : credit,
+      advanceLines: lines,
+      openingAmount: openingRec,
+    });
+
+    if (String(el.details || '') === details && isSimplePayrollRecoveryDetails(el.details)) {
+      continue;
+    }
+
+    const detSql = String(details).replace(/'/g, "''");
+    await db.$executeRawUnsafe(`
+      UPDATE employee_ledger SET details = '${detSql}'
+      WHERE el_id = ${parseInt(el.el_id, 10)}
+    `);
+  }
+}
+
+export async function removeSplitPayrollRecoveryLedgerRows(db, empId, payrollId, advanceIds = []) {
+  const emp_id = parseInt(empId, 10);
+  const pid = parseInt(payrollId, 10);
+  for (const advId of advanceIds || []) {
+    const aid = parseInt(advId, 10);
+    if (!aid) continue;
+    const settledBill = employeeAdvanceSettledBillNo(aid);
+    await db.$executeRawUnsafe(`
+      DELETE FROM employee_ledger WHERE emp_id = ${emp_id} AND bill_no = '${settledBill}'
+    `);
+  }
+  if (pid) {
+    const salaryBill = employeePayrollSalaryBillNo(pid);
+    await db.$executeRawUnsafe(`
+      DELETE FROM employee_ledger WHERE emp_id = ${emp_id} AND bill_no = '${salaryBill}'
+    `);
+  }
+}
+
+/** One credit line per salary clearance for all advance + opening recovery (replaces split rows). */
+export async function recordEmployeePayrollCombinedRecovery(db, {
+  branchId,
+  empId,
+  empName,
+  payrollId,
+  month,
+  year,
+  totalAmount,
+  advanceLines = [],
+  openingAmount = 0,
+  netSalary = null,
+  cashAmount = 0,
+  bankAmount = 0,
+  paymentReference = null,
+  paymentDate = null,
+}) {
+  const amt = parseFloat(totalAmount || 0);
+  if (amt <= 0.009) return;
+  const pid = parseInt(payrollId, 10);
+  const emp_id = parseInt(empId, 10);
+  if (!pid || !emp_id) return;
+
+  await removeSplitPayrollRecoveryLedgerRows(
+    db,
+    emp_id,
+    pid,
+    advanceLines.map((l) => l.advance_id ?? l.advanceId)
+  );
+
+  const bill = employeePayrollRecoveryBillNo(pid);
+
+  const details = buildPayrollRecoveryDetails({
+    month,
+    year,
+    totalAmount: amt,
+    advanceLines,
+    openingAmount,
+  });
+
+  const detSql = String(details).replace(/'/g, "''");
+  const existing = await db.$queryRawUnsafe(`
+    SELECT el_id, credit_amount, details FROM employee_ledger
+    WHERE emp_id = ${emp_id} AND bill_no = '${bill}' LIMIT 1
+  `);
+  const prev = existing?.[0];
+  if (prev) {
+    const sameAmt = Math.abs(parseFloat(prev.credit_amount || 0) - amt) < 0.01;
+    const sameDetails = String(prev.details || '') === details;
+    const simple = isSimplePayrollRecoveryDetails(prev.details);
+    if (sameAmt && sameDetails && simple) return;
+    if (sameAmt) {
+      await db.$executeRawUnsafe(`
+        UPDATE employee_ledger SET details = '${detSql}'
+        WHERE emp_id = ${emp_id} AND bill_no = '${bill}'
+      `);
+      return;
+    }
+  }
+
+  await db.$executeRawUnsafe(`
+    DELETE FROM employee_ledger WHERE emp_id = ${emp_id} AND bill_no = '${bill}'
+  `);
+
+  await appendEmployeeLedgerEntry(db, {
+    branchId,
+    empId: emp_id,
+    trnx_type: 'PAYROLL_RECOVERY',
+    bill_no: bill,
+    details,
+    debit_amount: 0,
+    credit_amount: amt,
+    created_at: paymentDate || new Date(),
+  });
+}
+
+export async function syncEmployeePayrollRecoveryLedgerEntry(db, {
+  branchId,
+  empId,
+  empName,
+  payrollId,
+  month,
+  year,
+  snap = {},
+  advanceDeduction = 0,
+  netSalary = null,
+  cashAmount = 0,
+  bankAmount = 0,
+  advanceWithSalary = 0,
+  paymentReference = null,
+  paymentDate = null,
+}) {
+  const pid = parseInt(payrollId, 10);
+  const emp_id = parseInt(empId, 10);
+  if (!pid || !emp_id) return;
+
+  let advanceLines = [];
+  if (Array.isArray(snap?.deducted_advances_on_ledger) && snap.deducted_advances_on_ledger.length) {
+    advanceLines = [...snap.deducted_advances_on_ledger];
+  } else if (Array.isArray(snap?.deducted_advances)) {
+    advanceLines = [...snap.deducted_advances];
+  }
+
+  if (!advanceLines.length) {
+    const advRows = await db.$queryRawUnsafe(`
+      SELECT advance_id, amount, reason FROM employee_advances
+      WHERE emp_id = ${emp_id} AND payroll_id = ${pid} AND status = 'DEDUCTED'
+    `);
+    advanceLines = (advRows || []).map((a) => ({
+      advance_id: a.advance_id,
+      amount: parseFloat(a.amount || 0),
+      reason: a.reason || null,
+    }));
+  }
+
+  const {
+    total,
+    openingRec,
+    advanceLines: linesForDetails,
+  } = resolvePayrollRecoveryAmounts(snap, advanceDeduction, advanceLines);
+
+  if (total <= 0.009) {
+    await removeSplitPayrollRecoveryLedgerRows(
+      db,
+      emp_id,
+      pid,
+      advanceLines.map((l) => l.advance_id)
+    );
+    const bill = employeePayrollRecoveryBillNo(pid);
+    await db.$executeRawUnsafe(`
+      DELETE FROM employee_ledger WHERE emp_id = ${emp_id} AND bill_no = '${bill}'
+    `);
+    return;
+  }
+
+  const payDay = toLedgerDateYmd(paymentDate) || toLedgerDateYmd(snap?.advance_with_salary_date);
+  const ledgerWhen = payDay
+    ? employeeLedgerClearanceTimestamp(payDay, 0)
+    : formatLedgerSqlDatetime(paymentDate);
+
+  await recordEmployeePayrollCombinedRecovery(db, {
+    branchId,
+    empId: emp_id,
+    empName,
+    payrollId: pid,
+    month,
+    year,
+    totalAmount: total,
+    advanceLines: linesForDetails,
+    openingAmount: openingRec,
+    netSalary,
+    cashAmount,
+    bankAmount,
+    paymentReference,
+    paymentDate: ledgerWhen,
+  });
+}
+
+function resolvePayrollRecoveryAmounts(snap, advanceDeduction, advanceLinesIn) {
+  const advanceLines = (advanceLinesIn || [])
+    .map((l) => ({
+      advance_id: parseInt(l.advance_id ?? l.advanceId, 10),
+      amount: Math.round(parseFloat(l.amount ?? 0) * 100) / 100,
+      reason: l.reason ? String(l.reason).trim() : null,
+    }))
+    .filter((l) => l.advance_id && l.amount > 0.009);
+
+  const fallbackTotal = Math.round(
+    parseFloat(advanceDeduction ?? snap?.advance_deduction ?? 0) * 100,
+  ) / 100;
+
+  let settled = parseFloat(snap?.advance_settled_on_ledger);
+  let openingRec = parseFloat(snap?.opening_balance_recovered);
+  const sumLines = Math.round(
+    advanceLines.reduce((s, l) => s + l.amount, 0) * 100,
+  ) / 100;
+
+  if (!Number.isFinite(settled) || settled < 0) settled = sumLines;
+  if (!Number.isFinite(openingRec) || openingRec < 0) {
+    openingRec = Math.max(0, Math.round((fallbackTotal - settled) * 100) / 100);
+  }
+
+  let total = Math.round((openingRec + settled) * 100) / 100;
+  if (total <= 0.009 && fallbackTotal > 0.009) {
+    total = fallbackTotal;
+    if (settled <= 0.009 && sumLines > 0.009) settled = sumLines;
+    if (openingRec <= 0.009) {
+      openingRec = Math.max(0, Math.round((total - settled) * 100) / 100);
+    }
+  }
+  if (Math.abs(openingRec + settled - total) > 0.05) {
+    openingRec = Math.max(0, Math.round((total - settled) * 100) / 100);
+  }
+
+  let linesForDetails = advanceLines;
+  if (linesForDetails.length === 1 && Math.abs(linesForDetails[0].amount - settled) > 0.02) {
+    linesForDetails = [{ ...linesForDetails[0], amount: settled }];
+  } else if (linesForDetails.length > 1 && Math.abs(sumLines - settled) > 0.05 && settled > 0.009) {
+    const sumOrig = sumLines;
+    linesForDetails = linesForDetails.map((l) => ({
+      ...l,
+      amount: sumOrig > 0
+        ? Math.round((l.amount / sumOrig) * settled * 100) / 100
+        : l.amount,
+    }));
+  }
+
+  return { total, settled, openingRec, advanceLines: linesForDetails };
+}
+
+/** Recovery before payable before new advance-with-salary (display + balance order). */
+export async function alignPayrollClearanceLedgerOrder(db, empId, payrollId, payDate, snap = {}) {
+  const emp_id = parseInt(empId, 10);
+  const pid = parseInt(payrollId, 10);
+  const day = toLedgerDateYmd(payDate);
+  if (!emp_id || !pid || !day) return;
+  const recoveryBill = employeePayrollRecoveryBillNo(pid);
+  const payableBill = employeePayrollPayableBillNo(pid);
+  const recRows = await db.$queryRawUnsafe(`
+    SELECT 1 AS ok FROM employee_ledger WHERE emp_id = ${emp_id} AND bill_no = '${recoveryBill}' LIMIT 1
+  `);
+  if (recRows?.[0]) {
+    const ts = employeeLedgerClearanceTimestamp(day, 0);
+    await db.$executeRawUnsafe(`
+      UPDATE employee_ledger SET created_at = '${ts}'
+      WHERE emp_id = ${emp_id} AND bill_no = '${recoveryBill}'
+    `);
+  }
+  const payRows = await db.$queryRawUnsafe(`
+    SELECT 1 AS ok FROM employee_ledger WHERE emp_id = ${emp_id} AND bill_no = '${payableBill}' LIMIT 1
+  `);
+  if (payRows?.[0]) {
+    const ts = employeeLedgerClearanceTimestamp(day, 1);
+    await db.$executeRawUnsafe(`
+      UPDATE employee_ledger SET created_at = '${ts}'
+      WHERE emp_id = ${emp_id} AND bill_no = '${payableBill}'
+    `);
+  }
+  const advId = parseInt(snap?.clearance_advance_id, 10);
+  if (advId) {
+    const advBill = employeeAdvanceBillNo(advId);
+    const ts = employeeLedgerClearanceTimestamp(day, 2);
+    await db.$executeRawUnsafe(`
+      UPDATE employee_ledger SET created_at = '${ts}'
+      WHERE emp_id = ${emp_id} AND bill_no = '${advBill}'
+    `);
+  }
 }
 
 export async function recordEmployeePayrollBalanceRecovery(db, {

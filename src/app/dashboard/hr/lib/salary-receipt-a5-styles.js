@@ -417,6 +417,274 @@ export const SALARY_RECEIPT_BODY_STYLES = `
     text-align: center;
     margin: 0;
   }
+
+  /* —— Grid layout (salary receipt v2) —— */
+  .salary-payslip-root.sr-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    font-size: 7.25pt;
+    line-height: 1.45;
+  }
+  .salary-payslip-root.sr-grid .sr-top {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    align-items: start;
+    padding-bottom: 6px;
+    border-bottom: 2px solid #1e40af;
+  }
+  .salary-payslip-root.sr-grid .sr-brand {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+  }
+  .salary-payslip-root.sr-grid .co-logo {
+    width: 44px;
+    height: 44px;
+  }
+  .salary-payslip-root.sr-grid .co-info h1 {
+    font-size: 9pt;
+    font-weight: 900;
+    line-height: 1.2;
+  }
+  .salary-payslip-root.sr-grid .co-info .phone {
+    font-size: 6.5pt;
+    margin-top: 1px;
+  }
+  .salary-payslip-root.sr-grid .sr-doc {
+    text-align: right;
+    min-width: 32mm;
+    padding: 4px 6px;
+    border: 1px solid #bfdbfe;
+    border-radius: 6px;
+    background: linear-gradient(180deg, #eff6ff 0%, #fff 100%);
+  }
+  .salary-payslip-root.sr-grid .sr-doc-title {
+    margin: 0;
+    font-size: 7pt;
+    font-weight: 900;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #1e40af;
+  }
+  .salary-payslip-root.sr-grid .sr-doc-period {
+    margin: 2px 0 0;
+    font-size: 7.5pt;
+    font-weight: 800;
+    color: #0f172a;
+  }
+  .salary-payslip-root.sr-grid .sr-doc-no {
+    margin: 2px 0 0;
+    font-size: 6.5pt;
+    font-weight: 700;
+    color: #64748b;
+    font-variant-numeric: tabular-nums;
+  }
+  .salary-payslip-root.sr-grid .sr-meta-grid,
+  .salary-payslip-root.sr-grid .sr-pay-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #fff;
+  }
+  .salary-payslip-root.sr-grid .sr-kv {
+    display: grid;
+    grid-template-columns: 38% 1fr;
+    gap: 8px;
+    align-items: center;
+    padding: 7px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    border-right: 1px solid #e2e8f0;
+    min-height: 28px;
+  }
+  .salary-payslip-root.sr-grid .sr-kv:nth-child(2n) {
+    border-right: none;
+  }
+  .salary-payslip-root.sr-grid .sr-kv--wide {
+    grid-column: 1 / -1;
+    border-right: none;
+  }
+  .salary-payslip-root.sr-grid .sr-kv .k {
+    font-size: 6.75pt;
+    font-weight: 700;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    line-height: 1.35;
+  }
+  .salary-payslip-root.sr-grid .sr-kv .v {
+    font-size: 8pt;
+    font-weight: 800;
+    color: #0f172a;
+    text-align: left;
+    word-break: break-word;
+    line-height: 1.35;
+  }
+  .salary-payslip-root.sr-grid .sr-kv .v.strong {
+    font-size: 8.5pt;
+    font-weight: 900;
+  }
+  .salary-payslip-root.sr-grid .sr-kv .v.tab {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .salary-payslip-root.sr-grid .sr-kv .v.ded {
+    color: #b91c1c;
+  }
+  .salary-payslip-root.sr-grid .sr-block {
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #fff;
+  }
+  .salary-payslip-root.sr-grid .sr-block-head {
+    padding: 6px 10px;
+    font-size: 6.75pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #fff;
+    background: linear-gradient(90deg, #1e3a8a 0%, #1e40af 100%);
+  }
+  .salary-payslip-root.sr-grid .sr-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0;
+  }
+  .salary-payslip-root.sr-grid .sr-stat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 4px;
+    border-right: 1px solid #e2e8f0;
+    background: #f8fafc;
+    min-height: 44px;
+  }
+  .salary-payslip-root.sr-grid .sr-stat:last-child {
+    border-right: none;
+  }
+  .salary-payslip-root.sr-grid .sr-stat--accent {
+    background: #eff6ff;
+  }
+  .salary-payslip-root.sr-grid .sr-stat-n {
+    font-size: 10pt;
+    font-weight: 900;
+    color: #0f172a;
+    line-height: 1.2;
+  }
+  .salary-payslip-root.sr-grid .sr-stat-l {
+    font-size: 5.75pt;
+    font-weight: 700;
+    color: #64748b;
+    text-transform: uppercase;
+    margin-top: 3px;
+    text-align: center;
+    line-height: 1.25;
+  }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv {
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv col.col-desc { width: 56%; }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv col.col-amt { width: 44%; }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv thead th {
+    padding: 7px 10px;
+    font-size: 7pt;
+    background: #e8eef7;
+    color: #1e293b;
+    border-bottom: 1px solid #cbd5e1;
+    vertical-align: middle;
+  }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv thead th.amt-h {
+    text-align: right;
+    border-left: 1px solid #dbe3ef;
+  }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv tbody td {
+    padding: 7px 10px;
+    font-size: 7.25pt;
+    vertical-align: middle;
+    line-height: 1.4;
+    border-bottom: 1px solid #e8edf3;
+  }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv tbody tr.data-row td.desc {
+    color: #334155;
+    font-weight: 600;
+    padding-right: 8px;
+  }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv tbody tr.data-row td.amt {
+    font-size: 8.25pt;
+    font-weight: 800;
+    border-left: 1px solid #eef2f6;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv tbody tr.data-row:nth-child(even) td {
+    background: #f9fafb;
+  }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv tr.net-row td,
+  .salary-payslip-root.sr-grid .inv-table.sr-inv tr.total-row td {
+    padding: 9px 10px;
+  }
+  .salary-payslip-root.sr-grid .inv-table.sr-inv tr.net-row td.amt,
+  .salary-payslip-root.sr-grid .inv-table.sr-inv tr.total-row td.amt {
+    font-size: 9pt;
+  }
+  .salary-payslip-root.sr-grid .sr-total-bar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 12px;
+    align-items: center;
+    padding: 11px 12px;
+    border-radius: 8px;
+    border: 2px solid #059669;
+    background: linear-gradient(180deg, #ecfdf5 0%, #fff 100%);
+  }
+  .salary-payslip-root.sr-grid .sr-total-lbl {
+    font-size: 8.5pt;
+    font-weight: 900;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #065f46;
+    line-height: 1.3;
+  }
+  .salary-payslip-root.sr-grid .sr-total-val {
+    font-size: 12.5pt;
+    font-weight: 900;
+    color: #047857;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+  }
+  .salary-payslip-root.sr-grid .sr-sign-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 6px;
+  }
+  .salary-payslip-root.sr-grid .sr-sign-grid span {
+    border-top: 1.5px solid #94a3b8;
+    padding-top: 28px;
+    text-align: center;
+    font-size: 6.5pt;
+    font-weight: 700;
+    color: #64748b;
+  }
+  .salary-payslip-root.sr-grid .inv-footer {
+    padding-top: 4px;
+    margin-top: 2px;
+  }
+  .salary-payslip-root.sr-grid .status-paid {
+    font-size: 6.5pt;
+    padding: 1px 6px;
+  }
 `;
 
 export const SALARY_RECEIPT_PRINT_STYLES = `

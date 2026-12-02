@@ -24,6 +24,7 @@ import {
   statusMeta,
   mergeEditsIntoSheet,
   buildSavePayload,
+  getCellNote,
   MONTHS_FULL,
   NAVY,
   OFF_HEADER,
@@ -37,6 +38,7 @@ export default function AttendanceTab() {
   });
   const [designationFilter, setDesignationFilter] = useState('ALL');
   const [sheetEdits, setSheetEdits] = useState({});
+  const [sheetNotesEdits, setSheetNotesEdits] = useState({});
   const [offDayEdits, setOffDayEdits] = useState({});
   const [saving, setSaving] = useState(false);
   const [snack, setSnack] = useState({ open: false, msg: '', severity: 'success' });
@@ -60,6 +62,7 @@ export default function AttendanceTab() {
 
   useEffect(() => {
     setSheetEdits({});
+    setSheetNotesEdits({});
     setOffDayEdits({});
   }, [month, year]);
 
@@ -132,8 +135,26 @@ export default function AttendanceTab() {
   const applyCellStatusChoice = (statusValue) => {
     if (!statusPicker) return;
     const { empId, day } = statusPicker;
-    setSheetEdits((prev) => ({ ...prev, [cellKey(empId, day)]: statusValue }));
+    const key = cellKey(empId, day);
+    setSheetEdits((prev) => ({ ...prev, [key]: statusValue }));
+    if (statusValue !== 'ABSENT') {
+      setSheetNotesEdits((prev) => ({ ...prev, [key]: null }));
+      closeStatusPicker();
+    }
+  };
+
+  const saveAbsentNote = (note) => {
+    if (!statusPicker) return;
+    const { empId, day } = statusPicker;
+    const key = cellKey(empId, day);
+    const status = getRawCellStatus(empId, day);
+    if (status !== 'ABSENT' && sheetEdits[key] !== 'ABSENT') {
+      setSheetEdits((prev) => ({ ...prev, [key]: 'ABSENT' }));
+    }
+    const trimmed = String(note || '').trim();
+    setSheetNotesEdits((prev) => ({ ...prev, [key]: trimmed || null }));
     closeStatusPicker();
+    showSnack(trimmed ? 'Absence note saved — Save sheet to apply' : 'Absent saved (no note)', 'success');
   };
 
   const pickerSelectedValue = useMemo(() => {
@@ -212,7 +233,7 @@ export default function AttendanceTab() {
   async function saveSheet() {
     setSaving(true);
     try {
-      const payload = buildSavePayload(sheetEdits, sheetData, month, year);
+      const payload = buildSavePayload(sheetEdits, sheetData, month, year, sheetNotesEdits);
 
       if (payload.length === 0) {
         showSnack('No changes to save', 'info');
@@ -222,8 +243,9 @@ export default function AttendanceTab() {
       const result = await saveHrAttendanceBatch(payload);
       const savedCount = result?.saved ?? payload.length;
 
-      replaceLocalSheet((prev) => mergeEditsIntoSheet(prev, sheetEdits), { markSynced: true });
+      replaceLocalSheet((prev) => mergeEditsIntoSheet(prev, sheetEdits, sheetNotesEdits), { markSynced: true });
       setSheetEdits({});
+      setSheetNotesEdits({});
       setOffDayEdits({});
       showSnack(`Saved ${savedCount} attendance record(s)`);
       invalidate([HR_KEYS.payroll, HR_KEYS.summary]);
@@ -289,7 +311,10 @@ export default function AttendanceTab() {
     setTimeout(() => w.print(), 400);
   }
 
-  const editCount = Object.keys(sheetEdits).length;
+  const editCount = new Set([
+    ...Object.keys(sheetEdits),
+    ...Object.keys(sheetNotesEdits),
+  ]).size;
   const isCurrentMonth = (() => {
     const n = new Date();
     return n.getFullYear() === year && n.getMonth() + 1 === month;
@@ -348,6 +373,8 @@ export default function AttendanceTab() {
                 dayMeta={dayMeta}
                 filteredEmployees={filteredEmployees}
                 sheetEdits={sheetEdits}
+                sheetNotesEdits={sheetNotesEdits}
+                sheetData={sheetData}
                 getEffectiveStatus={getEffectiveStatus}
                 isOffDay={isOffDay}
                 onToggleOffDay={toggleOffDay}
@@ -382,6 +409,12 @@ export default function AttendanceTab() {
         isOffDay={statusPicker ? isOffDay(statusPicker.day) : false}
         isBeforeJoinDay={statusPicker ? isBeforeJoin(month, year, statusPicker.day, statusPicker.joinDate) : false}
         onChoose={applyCellStatusChoice}
+        absentNote={
+          statusPicker
+            ? getCellNote(sheetNotesEdits, sheetData, statusPicker.empId, statusPicker.day)
+            : ''
+        }
+        onAbsentNoteSave={saveAbsentNote}
       />
 
       <Snackbar open={snack.open} autoHideDuration={3500} onClose={() => setSnack((s) => ({ ...s, open: false }))} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>

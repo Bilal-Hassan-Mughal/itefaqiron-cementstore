@@ -8,7 +8,7 @@ import AttendanceCellButton from './AttendanceCellButton';
 import {
   NAVY, NAVY_MID, PRIMARY, TODAY_RING, OFF_HEADER,
   DAY_COL_WIDTH, NAME_COL_WIDTH,
-  cellKey, isBeforeJoin, isFutureDay, isToday, isPastDay, canEditCell,
+  cellKey, getCellNote, isBeforeJoin, isFutureDay, isToday, isPastDay, canEditCell,
   statusMeta, colBg,
 } from './attendanceSheetShared';
 
@@ -27,6 +27,8 @@ const AttendanceSheetGrid = forwardRef(function AttendanceSheetGrid(
     dayMeta,
     filteredEmployees,
     sheetEdits,
+    sheetNotesEdits,
+    sheetData,
     getEffectiveStatus,
     isOffDay,
     onToggleOffDay,
@@ -156,7 +158,9 @@ const AttendanceSheetGrid = forwardRef(function AttendanceSheetGrid(
                     const editable = canEditCell(month, year, day);
                     const status = getEffectiveStatus(emp.emp_id, day, emp.join_date);
                     const meta = statusMeta(status, future, beforeJoin, isPastDay(month, year, day));
-                    const edited = sheetEdits[cellKey(emp.emp_id, day)] !== undefined;
+                    const cKey = cellKey(emp.emp_id, day);
+                    const edited = sheetEdits[cKey] !== undefined || sheetNotesEdits?.[cKey] !== undefined;
+                    const absentNote = getCellNote(sheetNotesEdits, sheetData, emp.emp_id, day);
                     const todayCol = isToday(month, year, day);
                     const offCol = isOffDay(day);
                     const pastCol = isPastDay(month, year, day);
@@ -182,6 +186,8 @@ const AttendanceSheetGrid = forwardRef(function AttendanceSheetGrid(
                             clickable
                             isTodayCol={todayCol}
                             isPastCol={pastCol}
+                            status={status}
+                            absentNote={absentNote}
                             onClick={(e) => onCellClick(e, emp, day)}
                           />
                         ) : (

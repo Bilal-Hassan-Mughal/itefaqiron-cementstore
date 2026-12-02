@@ -410,8 +410,8 @@ function buildPayslipBody(payroll) {
 
   let rows = '';
   rows += br(PAYSLIP_ROW.basic, payslipDashMoney(payroll.basic_salary));
-  rows += br(PAYSLIP_ROW.earned, { text: fmtAmt(earned), cls: 'earn-amt' });
   rows += brIf(PAYSLIP_ROW.attDed, payslipDashDed(attDed));
+  rows += br(PAYSLIP_ROW.earned, { text: fmtAmt(earned), cls: 'earn-amt' });
   rows += brIf(PAYSLIP_ROW.bonus, bonus > 0.009 ? { text: fmtAdd(bonus), cls: 'earn-amt' } : payslipDashMoney(0));
   rows += brIf(PAYSLIP_ROW.extraDed, payslipDashDed(otherDed));
   rows += brIf(PAYSLIP_ROW.prevBal, payslipDashMoney(prevBal));
@@ -436,78 +436,76 @@ function buildPayslipBody(payroll) {
     : escapeHtml(payroll.status || 'PENDING');
   const empDesig = emp.designation ? escapeHtml(emp.designation) : '';
   const phones = (COMPANY.phones || []).length ? `Tel: ${escapeHtml((COMPANY.phones || []).join(', '))}` : '';
+  const receiptNo = payroll.payroll_id
+    ? `SR-${String(payroll.payroll_id).padStart(5, '0')}`
+    : dash;
 
-  return `<div class="salary-payslip-sheet"><div class="salary-payslip-root sr-compact" id="salary-payslip-preview">
-  <div class="receipt-header">
-    <img class="co-logo" src="${escapeHtml(logoUrl)}" alt="" />
-    <div class="co-info">
-      <h1>${escapeHtml(COMPANY.name)}</h1>
-      ${phones ? `<p class="phone">${phones}</p>` : ''}
+  const payGrid = `
+    <div class="sr-kv"><span class="k">${payslipLbl(PAYSLIP_I18N.paymentMethod)}</span><span class="v">${escapeHtml(payslipPaymentMethodLabel(paymentMethod))}</span></div>
+    <div class="sr-kv"><span class="k">${payslipLbl(PAYSLIP_I18N.cashPaid)}</span><span class="v tab">${cashPaid > 0.009 ? fmtAmt(cashPaid) : dash}</span></div>
+    <div class="sr-kv"><span class="k">${payslipLbl(PAYSLIP_I18N.bankPaid)}</span><span class="v tab">${bankPaid > 0.009 ? fmtAmt(bankPaid) : dash}</span></div>
+    ${payroll.payment_reference
+    ? `<div class="sr-kv sr-kv--wide"><span class="k">${payslipLbl(PAYSLIP_I18N.reference)}</span><span class="v">${escapeHtml(payroll.payment_reference)}</span></div>`
+    : ''}
+    ${salaryShortPaid > 0.009
+    ? `<div class="sr-kv"><span class="k">${payslipLbl(PAYSLIP_ROW.salaryShortPaid)}</span><span class="v tab ded">${fmtAmt(salaryShortPaid)}</span></div>`
+    : ''}`;
+
+  return `<div class="salary-payslip-sheet"><div class="salary-payslip-root sr-grid" id="salary-payslip-preview">
+  <header class="sr-top">
+    <div class="sr-brand">
+      <img class="co-logo" src="${escapeHtml(logoUrl)}" alt="" />
+      <div class="co-info">
+        <h1>${escapeHtml(COMPANY.name)}</h1>
+        ${phones ? `<p class="phone">${phones}</p>` : ''}
+      </div>
     </div>
-    <div class="title-badge">
-      <div class="en">${PAYSLIP_I18N.docTitleEn}</div>
-      <div class="sub">${escapeHtml(period)}</div>
+    <div class="sr-doc">
+      <p class="sr-doc-title">${PAYSLIP_I18N.docTitleEn}</p>
+      <p class="sr-doc-period">${escapeHtml(period)}</p>
+      <p class="sr-doc-no">${escapeHtml(receiptNo)}</p>
     </div>
+  </header>
+
+  <div class="sr-meta-grid">
+    <div class="sr-kv sr-kv--wide"><span class="k">${payslipLbl(PAYSLIP_I18N.employee)}</span><span class="v strong">${escapeHtml(emp.emp_name || dash)}${empDesig ? ` · ${empDesig}` : ''}</span></div>
+    <div class="sr-kv"><span class="k">${payslipLbl(PAYSLIP_I18N.paymentDate)}</span><span class="v">${escapeHtml(fmtDate(payDate))}</span></div>
+    <div class="sr-kv"><span class="k">${payslipLbl(PAYSLIP_I18N.status)}</span><span class="v">${statusHtml}</span></div>
+    <div class="sr-kv"><span class="k">${payslipLbl(PAYSLIP_I18N.salaryPeriod)}</span><span class="v">${escapeHtml(period)}</span></div>
   </div>
 
-  <div class="inv-main">
-  <table class="meta-table meta-compact">
-    <tr>
-      <td class="mk">${payslipLbl(PAYSLIP_I18N.employee)}</td>
-      <td class="mv emp-name" colspan="3">${escapeHtml(emp.emp_name || dash)}${empDesig ? ` · ${empDesig}` : ''}</td>
-    </tr>
-    <tr>
-      <td class="mk">${payslipLbl(PAYSLIP_I18N.paymentDate)}</td>
-      <td class="mv">${escapeHtml(fmtDate(payDate))}</td>
-      <td class="mk">${payslipLbl(PAYSLIP_I18N.status)}</td>
-      <td class="mv">${statusHtml}</td>
-    </tr>
-  </table>
+  <section class="sr-block">
+    <div class="sr-block-head">${payslipLbl(PAYSLIP_I18N.attendance)}</div>
+    <div class="sr-stat-grid">
+      <div class="sr-stat"><span class="sr-stat-n">${present}</span><span class="sr-stat-l">${payslipLbl(PAYSLIP_I18N.present)}</span></div>
+      <div class="sr-stat"><span class="sr-stat-n">${leave}</span><span class="sr-stat-l">${payslipLbl(PAYSLIP_I18N.leave)}</span></div>
+      <div class="sr-stat"><span class="sr-stat-n">${absent}</span><span class="sr-stat-l">${payslipLbl(PAYSLIP_I18N.absent)}</span></div>
+      <div class="sr-stat"><span class="sr-stat-n">${half}</span><span class="sr-stat-l">${payslipLbl(PAYSLIP_I18N.half)}</span></div>
+      <div class="sr-stat sr-stat--accent"><span class="sr-stat-n">${paidDays}</span><span class="sr-stat-l">${payslipLbl(PAYSLIP_I18N.paidDays)}</span></div>
+    </div>
+  </section>
 
-  <p class="sec-label">${payslipLbl(PAYSLIP_I18N.attendance)}</p>
-  <table class="att-strip">
-    <tr>
-      <th>${payslipLbl(PAYSLIP_I18N.present)}</th>
-      <th>${payslipLbl(PAYSLIP_I18N.leave)}</th>
-      <th>${payslipLbl(PAYSLIP_I18N.absent)}</th>
-      <th>${payslipLbl(PAYSLIP_I18N.half)}</th>
-      <th>${payslipLbl(PAYSLIP_I18N.paidDays)}</th>
-    </tr>
-    <tr>
-      <td>${present}</td>
-      <td>${leave}</td>
-      <td>${absent}</td>
-      <td>${half}</td>
-      <td>${paidDays}</td>
-    </tr>
-  </table>
+  <section class="sr-block">
+    <div class="sr-block-head">${payslipLbl(PAYSLIP_I18N.salaryDetails)}</div>
+    <table class="inv-table sr-inv">
+      <colgroup><col class="col-desc" /><col class="col-amt" /></colgroup>
+      <thead><tr><th>${payslipLbl(PAYSLIP_I18N.item)}</th><th class="amt-h">${payslipLbl(PAYSLIP_I18N.amount)}</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </section>
 
-  <p class="sec-label">${payslipLbl(PAYSLIP_I18N.salaryDetails)}</p>
-  <table class="inv-table inv-compact">
-    <colgroup><col class="col-desc" /><col class="col-amt" /></colgroup>
-    <thead><tr><th>${payslipLbl(PAYSLIP_I18N.item)}</th><th class="amt-h">${payslipLbl(PAYSLIP_I18N.amount)}</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table>
+  <section class="sr-block">
+    <div class="sr-block-head">${payslipLbl(PAYSLIP_I18N.paymentTitle)}</div>
+    <div class="sr-pay-grid">${payGrid}</div>
+  </section>
 
-  <p class="sec-label">${payslipLbl(PAYSLIP_I18N.paymentTitle)}</p>
-  <table class="inv-table inv-compact pay-block">
-    <tbody>
-      ${brIf(PAYSLIP_I18N.cashPaid, cashPaid > 0.009 ? payslipDashMoney(cashPaid) : payslipDashMoney(0))}
-      ${brIf(PAYSLIP_I18N.bankPaid, bankPaid > 0.009 ? payslipDashMoney(bankPaid) : payslipDashMoney(0))}
-      <tr class="data-row"><td class="desc">${payslipLbl(PAYSLIP_I18N.paymentMethod)}</td><td class="amt">${escapeHtml(payslipPaymentMethodLabel(paymentMethod))}</td></tr>
-      ${payroll.payment_reference ? `<tr class="data-row"><td class="desc">${payslipLbl(PAYSLIP_I18N.reference)}</td><td class="amt val-txt">${escapeHtml(payroll.payment_reference)}</td></tr>` : ''}
-      ${salaryShortPaid > 0.009 ? br(PAYSLIP_ROW.salaryShortPaid, payslipDashMoney(salaryShortPaid)) : ''}
-    </tbody>
-  </table>
-
-  <div class="paid-banner">
-    <span class="lbl">${payslipLbl(PAYSLIP_I18N.amountPaid)}</span>
-    <span class="val">${fmtAmt(totalPaid)}</span>
-  </div>
+  <div class="sr-total-bar">
+    <span class="sr-total-lbl">${payslipLbl(PAYSLIP_I18N.amountPaid)}</span>
+    <span class="sr-total-val">${fmtAmt(totalPaid)}</span>
   </div>
 
   <div class="inv-footer">
-    <div class="sign">
+    <div class="sr-sign-grid">
       <span>${payslipLbl(PAYSLIP_I18N.empSign)}</span>
       <span>${payslipLbl(PAYSLIP_I18N.authSign)}</span>
     </div>

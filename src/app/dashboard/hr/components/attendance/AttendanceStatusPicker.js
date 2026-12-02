@@ -1,7 +1,10 @@
 'use client';
 
-import { Box, Typography, MenuItem, Popover, Divider } from '@mui/material';
-import { Check } from '@mui/icons-material';
+import { useEffect, useState } from 'react';
+import {
+  Box, Typography, MenuItem, Popover, Divider, TextField, Button, Stack,
+} from '@mui/material';
+import { Check, NotesOutlined } from '@mui/icons-material';
 import {
   MONTHS_FULL, PRIMARY, NAVY, CELL_STATUS_OPTIONS, CLEAR_SENTINEL,
 } from './attendanceSheetShared';
@@ -17,7 +20,18 @@ export default function AttendanceStatusPicker({
   isOffDay,
   isBeforeJoinDay,
   onChoose,
+  absentNote,
+  onAbsentNoteSave,
 }) {
+  const [draftNote, setDraftNote] = useState('');
+  const showAbsentNote = pickerSelectedValue === 'ABSENT';
+
+  useEffect(() => {
+    if (open) {
+      setDraftNote(absentNote || '');
+    }
+  }, [open, absentNote, statusPicker?.empId, statusPicker?.day]);
+
   return (
     <Popover
       open={open}
@@ -31,7 +45,8 @@ export default function AttendanceStatusPicker({
             borderRadius: '14px',
             border: '1px solid #e8edf4',
             boxShadow: '0 16px 48px rgba(15,23,42,0.14)',
-            minWidth: 210,
+            minWidth: showAbsentNote ? 280 : 210,
+            maxWidth: 320,
             overflow: 'hidden',
             zIndex: 1400,
           },
@@ -86,6 +101,55 @@ export default function AttendanceStatusPicker({
               <Box sx={{ px: 2, py: 1, bgcolor: '#fffbeb' }}>
                 <Typography sx={{ fontSize: '0.72rem', color: '#92400e' }}>
                   Off day — select <strong>Present</strong> if employee worked
+                </Typography>
+              </Box>
+            </>
+          )}
+          {showAbsentNote && (
+            <>
+              <Divider />
+              <Box sx={{ px: 2, py: 1.5, bgcolor: '#fef2f2', borderTop: '1px solid #fecaca' }}>
+                <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 1 }}>
+                  <NotesOutlined sx={{ fontSize: 16, color: '#b91c1c' }} />
+                  <Typography sx={{ fontSize: '0.72rem', fontWeight: 800, color: '#991b1b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Absence reason
+                  </Typography>
+                </Stack>
+                <TextField
+                  fullWidth
+                  multiline
+                  minRows={2}
+                  maxRows={4}
+                  size="small"
+                  placeholder="e.g. Sick, family emergency, no show…"
+                  value={draftNote}
+                  onChange={(e) => setDraftNote(e.target.value)}
+                  sx={{
+                    '& .MuiOutlinedInput-root': {
+                      bgcolor: '#fff',
+                      borderRadius: '10px',
+                      fontSize: '0.8125rem',
+                    },
+                  }}
+                />
+                <Button
+                  fullWidth
+                  size="small"
+                  variant="contained"
+                  onClick={() => onAbsentNoteSave?.(draftNote)}
+                  sx={{
+                    mt: 1.25,
+                    borderRadius: '10px',
+                    textTransform: 'none',
+                    fontWeight: 800,
+                    bgcolor: '#dc2626',
+                    '&:hover': { bgcolor: '#b91c1c' },
+                  }}
+                >
+                  Save absence note
+                </Button>
+                <Typography sx={{ mt: 0.75, fontSize: '0.65rem', color: '#94a3b8', textAlign: 'center' }}>
+                  Hover the cell arrow later to read this note
                 </Typography>
               </Box>
             </>

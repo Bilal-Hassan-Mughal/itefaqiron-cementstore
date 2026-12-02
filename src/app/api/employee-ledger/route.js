@@ -8,6 +8,7 @@ import {
   getEmployeeLedgerClosing,
   getEmployeeLedgerClosingsMap,
   reconcileEmployeeLedgerForEmployee,
+  refreshPayrollRecoveryParticularsOnly,
 } from '@/lib/employee-ledger';
 
 export async function GET(request) {
@@ -159,13 +160,18 @@ export async function GET(request) {
     }
 
     if (transactions) {
-      if (reconcile) {
+      const refreshRecoveryText = searchParams.get('refresh_recovery_text') === 'true';
+      if (reconcile || refreshRecoveryText) {
         const empRows = await prisma.$queryRawUnsafe(`
           SELECT emp_id FROM employees WHERE branch_id = ${branchId}
           ${empId ? `AND emp_id = ${empId}` : ''}
         `);
         for (const row of empRows || []) {
-          await reconcileEmployeeLedgerForEmployee(prisma, row.emp_id, branchId);
+          if (reconcile) {
+            await reconcileEmployeeLedgerForEmployee(prisma, row.emp_id, branchId);
+          } else if (refreshRecoveryText) {
+            await refreshPayrollRecoveryParticularsOnly(prisma, row.emp_id);
+          }
         }
       }
       const txLimit = Math.min(Math.max(parseInt(searchParams.get('limit') || '200', 10) || 200, 1), 500);

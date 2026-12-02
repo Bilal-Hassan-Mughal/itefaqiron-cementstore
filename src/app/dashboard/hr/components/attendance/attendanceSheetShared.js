@@ -38,6 +38,23 @@ export function cellKey(empId, day) {
   return `${empId}_${day}`;
 }
 
+export function parseCellKey(key) {
+  const sep = String(key).lastIndexOf('_');
+  if (sep < 1) return null;
+  return {
+    empId: parseInt(String(key).slice(0, sep), 10),
+    day: parseInt(String(key).slice(sep + 1), 10),
+  };
+}
+
+export function getCellNote(sheetNotesEdits, sheetData, empId, day) {
+  const key = cellKey(empId, day);
+  if (sheetNotesEdits?.[key] !== undefined) {
+    return sheetNotesEdits[key] || '';
+  }
+  return sheetData?.grid?.[empId]?.[day]?.notes || '';
+}
+
 export function isBeforeJoin(month, year, day, joinDate) {
   if (!joinDate) return false;
   const d = new Date(year, month - 1, day);
@@ -124,26 +141,38 @@ function attendanceRecordsFromGrid(grid, employees, month, year) {
 }
 
 /** Apply pending cell edits to sheet grid (after successful save). */
-export function mergeEditsIntoSheet(sheetData, sheetEdits) {
+export function mergeEditsIntoSheet(sheetData, sheetEdits, sheetNotesEdits = {}) {
   if (!sheetData?.grid) return sheetData;
   const grid = { ...sheetData.grid };
-  for (const [key, status] of Object.entries(sheetEdits)) {
-    const sep = key.lastIndexOf('_');
-    const empId = parseInt(key.slice(0, sep), 10);
-    const day = parseInt(key.slice(sep + 1), 10);
+  const touched = new Set([...Object.keys(sheetEdits), ...Object.keys(sheetNotesEdits || {})]);
+  for (const key of touched) {
+    const parsed = parseCellKey(key);
+    if (!parsed) continue;
+    const { empId, day } = parsed;
+    const status = sheetEdits[key];
     if (!grid[empId]) grid[empId] = { ...(sheetData.grid[empId] || {}) };
     else grid[empId] = { ...grid[empId] };
     if (status === CLEAR_SENTINEL) {
       delete grid[empId][day];
-    } else {
-      const existing = grid[empId][day] || sheetData.grid[empId]?.[day] || {};
-      grid[empId][day] = {
-        status,
-        in_time: existing.in_time ?? null,
-        out_time: existing.out_time ?? null,
-        notes: existing.notes ?? null,
-      };
+      continue;
     }
+    const existing = grid[empId][day] || sheetData.grid[empId]?.[day] || {};
+    const nextStatus = status !== undefined ? status : (existing.status ?? null);
+    let notes = existing.notes ?? null;
+    if (sheetNotesEdits?.[key] !== undefined) {
+      notes = sheetNotesEdits[key] || null;
+    }
+    if (nextStatus !== 'ABSENT') notes = null;
+    if (!nextStatus && notes == null) {
+      delete grid[empId][day];
+      continue;
+    }
+    grid[empId][day] = {
+      status: nextStatus,
+      in_time: existing.in_time ?? null,
+      out_time: existing.out_time ?? null,
+      notes,
+    };
   }
   const { month, year, employees } = sheetData;
   const offDays = detectBranchOffDays(
@@ -155,23 +184,44 @@ export function mergeEditsIntoSheet(sheetData, sheetEdits) {
   return { ...sheetData, grid, offDays };
 }
 
-export function buildSavePayload(sheetEdits, sheetData, month, year) {
-  return Object.entries(sheetEdits).map(([key, status]) => {
-    const sep = key.lastIndexOf('_');
-    const empId = parseInt(key.slice(0, sep), 10);
-    const day = parseInt(key.slice(sep + 1), 10);
+export function buildSavePayload(sheetEdits, sheetData, month, year, sheetNotesEdits = {}) {
+  const keys = new Set([
+    ...Object.keys(sheetEdits || {}),
+    ...Object.keys(sheetNotesEdits || {}),
+  ]);
+  return [...keys].map((key) => {
+    const parsed = parseCellKey(key);
+    if (!parsed) return null;
+    const { empId, day } = parsed;
     const att_date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     const existing = sheetData?.grid?.[empId]?.[day];
-    if (status === CLEAR_SENTINEL) {
+    const statusEdit = sheetEdits?.[key];
+    const noteEdit = sheetNotesEdits?.[key];
+
+    if (statusEdit === CLEAR_SENTINEL) {
       return { emp_id: empId, att_date, clear: true };
     }
+
+    const status = statusEdit !== undefined
+      ? statusEdit
+      : (existing?.status || 'PRESENT');
+    let notes = existing?.notes || null;
+    if (noteEdit !== undefined) notes = noteEdit || null;
+    if (status !== 'ABSENT') notes = null;
+
+    if (statusEdit === undefined && noteEdit === undefined) return null;
+
+  if (statusEdit === undefined && noteEdit !== undefined && !existing?.status) {
+      return null;
+    }
+
     return {
       emp_id: empId,
       att_date,
       status,
       in_time: existing?.in_time || null,
       out_time: existing?.out_time || null,
-      notes: existing?.notes || null,
+      notes,
     };
-  });
+  }).filter(Boolean);
 }

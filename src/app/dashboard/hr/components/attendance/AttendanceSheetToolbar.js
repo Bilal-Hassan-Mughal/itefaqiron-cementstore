@@ -166,7 +166,7 @@ export default function AttendanceSheetToolbar({
 
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.75, pt: 1.5, borderTop: '1px dashed #e8edf4' }}>
           <Typography sx={{ fontSize: '0.78rem', color: '#64748b', mr: 1 }}>
-            Click any past day or today to edit · Click date header for branch <strong>Off day</strong> (paid, no deduction) · Save after changes
+            Click any past day or today to edit · <strong>Absent</strong>: add reason in menu, hover cell to read · Date header = branch <strong>Off day</strong> · Save after changes
           </Typography>
           {[...STATUS_OPTIONS.slice(0, 4), { label: '-', full: 'Unmarked', color: '#94a3b8', bg: '#f8fafc' }].map((s) => (
             <Chip

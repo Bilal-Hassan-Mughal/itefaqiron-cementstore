@@ -319,17 +319,24 @@ const cellEllipsis = {
 };
 
 /** Particulars — wrap inside cell width (do not use maxWidth:0; it breaks text vertically) */
-function ParticularsText({ text }) {
+function ParticularsText({ text, lineClamp = 2, showFull = false }) {
   const label = text || '—';
   return (
     <Box
       title={text || ''}
       sx={{
-        display: '-webkit-box',
-        WebkitLineClamp: 2,
-        WebkitBoxOrient: 'vertical',
-        overflow: 'hidden',
-        whiteSpace: 'normal',
+        ...(showFull
+          ? {
+            display: 'block',
+            whiteSpace: 'normal',
+          }
+          : {
+            display: '-webkit-box',
+            WebkitLineClamp: lineClamp,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
+            whiteSpace: 'normal',
+          }),
         wordBreak: 'break-word',
         overflowWrap: 'break-word',
         lineHeight: 1.45,
@@ -467,7 +474,9 @@ function typeShortLabel(type) {
   return map[String(type || '').toUpperCase()] || typeLabel(type);
 }
 
-function buildTransactionsQuery({ empId, from, to, type, q, reconcile = false }) {
+function buildTransactionsQuery({
+  empId, from, to, type, q, reconcile = false, refreshRecoveryText = false,
+}) {
   const p = new URLSearchParams({ transactions: 'true' });
   if (empId) p.set('emp_id', empId);
   if (from) p.set('from', from);
@@ -475,6 +484,7 @@ function buildTransactionsQuery({ empId, from, to, type, q, reconcile = false })
   if (type && type !== 'ALL') p.set('type', type);
   if (q && String(q).trim()) p.set('q', String(q).trim());
   if (reconcile) p.set('reconcile', 'true');
+  else if (refreshRecoveryText) p.set('refresh_recovery_text', 'true');
   return p.toString();
 }
 
@@ -585,6 +595,7 @@ export default function EmployeeLedgerTab({ onBackToHub }) {
         type: entryType,
         q: entrySearchDebounced || undefined,
         reconcile: withReconcile,
+        refreshRecoveryText: !withReconcile,
       });
       const res = await fetch(`/api/employee-ledger?${qs}&limit=200&offset=0`);
       if (res.ok) {
@@ -596,7 +607,13 @@ export default function EmployeeLedgerTab({ onBackToHub }) {
     } finally {
       setLoadingEntries(false);
       requestAnimationFrame(() => {
-        if (scrollRef.current) scrollRef.current.scrollTop = 0;
+        const el = scrollRef.current;
+        if (!el) return;
+        if (selectedEmpId) {
+          el.scrollTop = el.scrollHeight;
+        } else {
+          el.scrollTop = 0;
+        }
       });
     }
   }, [selectedEmpId, entryFrom, entryTo, entryType, entrySearchDebounced]);
@@ -1193,7 +1210,9 @@ export default function EmployeeLedgerTab({ onBackToHub }) {
                 {visibleEntries.length}
               </Box>
               {(loadingSummary || loadingEntries) && <CircularProgress size={16} sx={{ color: LEDGER_PRIMARY }} />}
-              <Typography sx={{ fontSize: '0.75rem', color: MUTED, display: { xs: 'none', sm: 'block' } }}>Newest first</Typography>
+              <Typography sx={{ fontSize: '0.75rem', color: MUTED, display: { xs: 'none', sm: 'block' } }}>
+                {selectedEmpId ? 'Opening at bottom · read upward' : 'Newest first'}
+              </Typography>
             </Stack>
           )}
           bodySx={{ p: { xs: 1.25, md: 1.5 }, pt: { xs: 1, md: 1.25 } }}
@@ -1300,7 +1319,10 @@ export default function EmployeeLedgerTab({ onBackToHub }) {
                         {row.bill_no || '—'}
                       </TableCell>
                       <TableCell sx={td(false, { overflow: 'hidden', whiteSpace: 'normal' })}>
-                        <ParticularsText text={row.details} />
+                        <ParticularsText
+                          text={row.details}
+                          showFull={row.trnx_type === 'PAYROLL_RECOVERY'}
+                        />
                       </TableCell>
                       <TableCell align="right" sx={td(false, debitCellSx(row.debit_amount > 0))}>
                         {row.debit_amount > 0 ? fmtAmt(row.debit_amount) : '—'}
@@ -1359,7 +1381,13 @@ export default function EmployeeLedgerTab({ onBackToHub }) {
               )}
             </TableBody>
           </Table>
-          <HrLoadMoreTrigger rootRef={scrollRef} hasMore={entriesHasMore} loading={entriesLoadingMore} onLoadMore={loadMoreEntries} label="Load older transactions" />
+          <HrLoadMoreTrigger
+            rootRef={scrollRef}
+            hasMore={entriesHasMore}
+            loading={entriesLoadingMore}
+            onLoadMore={loadMoreEntries}
+            label="Load older transactions"
+          />
         </TableContainer>
         </SectionCard>
       </Box>
