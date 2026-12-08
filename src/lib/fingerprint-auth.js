@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 
 const SECRET = process.env.JWT_SECRET ?? "dev-secret-change-me";
 const COOKIE = "fp_session";
-const MAX_AGE_SECONDS = 60 * 60 * 8;
+const MAX_AGE_SECONDS = 60 * 60 * 16;
 
 export function signSession(payload) {
   return jwt.sign(payload, SECRET, { expiresIn: MAX_AGE_SECONDS });

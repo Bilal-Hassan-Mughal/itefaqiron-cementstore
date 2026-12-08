@@ -4,7 +4,7 @@ import { useEffect, useState, Suspense, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import StaffPathGuard from './staff-path-guard';
 import HqPosGuard from './hq-pos-guard';
-import { resolveClientBranchId, getActiveBranchMeta, isHqPosMode, exitHqPosMode, sanitizeUserForRequest, persistSessionUser } from '@/lib/branch-client';
+import { resolveClientBranchId, getActiveBranchMeta, isHqPosMode, exitHqPosMode, sanitizeUserForRequest, persistSessionUser, isSessionExpired, clearSessionStorage } from '@/lib/branch-client';
 import { isHqUser } from '@/lib/branch-roles';
 import {
   Box,
@@ -42,6 +42,12 @@ export default function DashboardLayout({ children }) {
     didInitRef.current = true;
 
     setIsClient(true);
+
+    if (isSessionExpired()) {
+      clearSessionStorage();
+      window.location.href = '/';
+      return;
+    }
 
     const userData = localStorage.getItem('user');
     if (!userData) {
@@ -161,16 +167,23 @@ export default function DashboardLayout({ children }) {
     });
   };
 
+  useEffect(() => {
+    const checkExpiry = () => {
+      if (isSessionExpired()) {
+        clearSessionStorage();
+        window.location.href = '/';
+      }
+    };
+    const interval = window.setInterval(checkExpiry, 60_000);
+    window.addEventListener('focus', checkExpiry);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', checkExpiry);
+    };
+  }, []);
+
   const handleLogout = () => {
-    localStorage.removeItem('user');
-    localStorage.removeItem('isAuthenticated');
-    localStorage.removeItem('userRole');
-    localStorage.removeItem('userEmail');
-    localStorage.removeItem('active_branch_id');
-    localStorage.removeItem('active_branch_name');
-    localStorage.removeItem('active_branch_code');
-    localStorage.removeItem('login_mode');
-    localStorage.removeItem('hq_pos_mode');
+    clearSessionStorage();
     window.location.href = '/';
   };
 

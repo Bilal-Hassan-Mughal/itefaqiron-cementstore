@@ -3,13 +3,13 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { isHqUser } from '@/lib/branch-roles';
-import { setActiveBranch, clearActiveBranch, setHqPosMode, persistSessionUser } from '@/lib/branch-client';
+import { setActiveBranch, clearActiveBranch, setHqPosMode, persistSessionUser, isSessionExpired, clearSessionStorage } from '@/lib/branch-client';
 
 export function useLoginRedirect() {
   const router = useRouter();
 
   return useCallback((user) => {
-    persistSessionUser(user);
+    persistSessionUser(user, { resetExpiry: true });
     let path = '/dashboard';
     if (isHqUser(user)) {
       clearActiveBranch();
@@ -103,6 +103,10 @@ export function useSessionGuard() {
   const router = useRouter();
 
   useEffect(() => {
+    if (isSessionExpired()) {
+      clearSessionStorage();
+      return;
+    }
     const userData = localStorage.getItem('user');
     if (!userData) return;
     try {

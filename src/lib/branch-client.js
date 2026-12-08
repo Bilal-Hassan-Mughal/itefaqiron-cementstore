@@ -6,6 +6,8 @@ const ACTIVE_BRANCH_KEY = 'active_branch_id';
 const ACTIVE_BRANCH_NAME_KEY = 'active_branch_name';
 const ACTIVE_BRANCH_CODE_KEY = 'active_branch_code';
 const HQ_POS_MODE_KEY = 'hq_pos_mode';
+const SESSION_EXPIRES_AT_KEY = 'session_expires_at';
+export const SESSION_DURATION_MS = 16 * 60 * 60 * 1000; // 16 hours
 
 export function isHqPosMode() {
   if (typeof window === 'undefined') return false;
@@ -91,11 +93,51 @@ export function stripSensitiveUserFields(user) {
   return safe;
 }
 
-export function persistSessionUser(user) {
+export function getSessionExpiresAt() {
+  if (typeof window === 'undefined') return null;
+  const raw = localStorage.getItem(SESSION_EXPIRES_AT_KEY);
+  if (!raw) return null;
+  const ts = Number(raw);
+  return Number.isFinite(ts) && ts > 0 ? ts : null;
+}
+
+export function isSessionExpired() {
+  if (typeof window === 'undefined') return false;
+  const expiresAt = getSessionExpiresAt();
+  if (!expiresAt) return false;
+  return Date.now() >= expiresAt;
+}
+
+export function clearSessionStorage() {
+  if (typeof window === 'undefined') return;
+  [
+    'user',
+    SESSION_EXPIRES_AT_KEY,
+    'isAuthenticated',
+    'userRole',
+    'userEmail',
+    ACTIVE_BRANCH_KEY,
+    ACTIVE_BRANCH_NAME_KEY,
+    ACTIVE_BRANCH_CODE_KEY,
+    'login_mode',
+    HQ_POS_MODE_KEY,
+  ].forEach((k) => {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      /* ignore */
+    }
+  });
+}
+
+export function persistSessionUser(user, { resetExpiry = false } = {}) {
   if (typeof window === 'undefined' || !user) return null;
   const safe = stripSensitiveUserFields(user);
   try {
     localStorage.setItem('user', JSON.stringify(safe));
+    if (resetExpiry || !localStorage.getItem(SESSION_EXPIRES_AT_KEY)) {
+      localStorage.setItem(SESSION_EXPIRES_AT_KEY, String(Date.now() + SESSION_DURATION_MS));
+    }
   } catch {
     /* ignore quota / private-mode write failures */
   }
