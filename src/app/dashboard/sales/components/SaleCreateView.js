@@ -186,9 +186,20 @@ export default function SaleCreateView() {
     currentScreenIndex,
   } = ctx;
 
+  const [showProductCostInDropdown, setShowProductCostInDropdown] = React.useState(false);
+
+  const selectedStoreId = formSelectedStore?.storeid ?? formSelectedStore?.store_id ?? null;
+
   const renderSaleProductOption = React.useMemo(
-    () => createSaleProductRenderOption({ visibleCrates, toggleVisibleCrate, fmtRateQty }),
-    [visibleCrates, toggleVisibleCrate, fmtRateQty]
+    () =>
+      createSaleProductRenderOption({
+        visibleCrates,
+        toggleVisibleCrate,
+        fmtRateQty,
+        selectedStoreId,
+        showAllCost: showProductCostInDropdown,
+      }),
+    [visibleCrates, toggleVisibleCrate, fmtRateQty, selectedStoreId, showProductCostInDropdown]
   );
 
   return (
@@ -915,7 +926,11 @@ export default function SaleCreateView() {
                         modifiers: [{ name: 'flip', enabled: false }],
                       },
                       paper: {
-                        sx: { width: '100%', minWidth: 280, mt: 0.5 },
+                        sx: { width: '100%', minWidth: 380, mt: 0.5 },
+                      },
+                      listbox: {
+                        showCost: showProductCostInDropdown,
+                        onToggleCost: () => setShowProductCostInDropdown((prev) => !prev),
                       },
                     }}
                     renderOption={renderSaleProductOption}

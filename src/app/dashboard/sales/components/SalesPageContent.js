@@ -3039,7 +3039,7 @@ export default function SalesPageContent() {
 
         const [customersRes, productsRes, customerTypesRes, storesRes, customerCategoriesRes] = await Promise.all([
           needCustomers ? fetch('/api/customers?dropdown=true') : Promise.resolve(null),
-          needProducts ? fetch('/api/products?dropdown=true&noStoreStock=true') : Promise.resolve(null),
+          needProducts ? fetch('/api/products?dropdown=true') : Promise.resolve(null),
           needCustomerTypes ? fetch('/api/customer-types') : Promise.resolve(null),
           needStores ? fetch('/api/stores') : Promise.resolve(null),
           needCustomerCategories ? fetch('/api/customer-category') : Promise.resolve(null)

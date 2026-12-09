@@ -538,7 +538,7 @@ export const SALE_ENTRY_ROW2_SX = {
   gridTemplateColumns: {
     xs: '1fr 1fr',
     sm: 'repeat(3, minmax(0, 1fr))',
-    md: 'minmax(0, 2.35fr) minmax(0, 1.15fr) minmax(0, 0.7fr) minmax(0, 0.85fr) minmax(0, 0.85fr) minmax(0, 0.7fr) 44px',
+    md: 'minmax(0, 2.1fr) minmax(0, 1.15fr) minmax(0, 0.7fr) minmax(0, 0.85fr) minmax(0, 0.85fr) minmax(100px, 0.95fr) 44px',
   },
   gap: { xs: 1.5, md: 1.75 },
   alignItems: 'end',
@@ -548,8 +548,8 @@ export const SALE_ENTRY_ROW2_SX = {
 
 export const SALE_DROPDOWN_LINE = '1px solid #c5c5c5';
 export const SALE_CUSTOMER_DROPDOWN_GRID = '32px minmax(270px, 2.7fr) 110px minmax(100px, 1fr) 130px';
-/** Product picker — product name + cost reveal (eye), same bordered table style as accounts. */
-export const SALE_PRODUCT_DROPDOWN_GRID = 'minmax(0, 1fr) 96px';
+/** Product picker — #, Product, Stock, Cost (with eye toggle), matching Purchase page dropdown. */
+export const SALE_PRODUCT_DROPDOWN_GRID = '24px minmax(110px, 1.8fr) minmax(75px, 1fr) minmax(75px, 1.1fr)';
 
 export const saleDropdownRowStyle = (columns) => ({
   display: 'grid',

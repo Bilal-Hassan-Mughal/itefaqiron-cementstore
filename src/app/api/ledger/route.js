@@ -18,6 +18,49 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+// Enrich "Out Labour / Out Delivery - Purchase #<id>" rows with the purchase's party/supplier name
+async function enrichLabourPurchaseDetails(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return entries;
+  const targets = [];
+  const purIds = new Set();
+
+  for (const row of entries) {
+    const details = String(row?.details || '');
+    const m = details.match(/^(Out (?:Labour|Delivery) - Purchase #(\d+))(\s*\(Inv:.*\))?$/);
+    if (m) {
+      const purId = parseInt(m[2], 10);
+      if (Number.isFinite(purId) && purId > 0) {
+        purIds.add(purId);
+        targets.push({ row, prefix: m[1], purId, invSuffix: m[3] || '' });
+      }
+    }
+  }
+
+  if (purIds.size === 0) return entries;
+
+  try {
+    const purchases = await prisma.purchase.findMany({
+      where: { pur_id: { in: Array.from(purIds) } },
+      select: {
+        pur_id: true,
+        customer: { select: { cus_name: true } },
+      },
+    });
+    const partyByPurId = new Map(
+      purchases.map((p) => [p.pur_id, p.customer?.cus_name || ''])
+    );
+    for (const { row, prefix, purId, invSuffix } of targets) {
+      const partyName = partyByPurId.get(purId);
+      if (partyName) {
+        row.details = `${prefix} - ${partyName}${invSuffix}`;
+      }
+    }
+  } catch {
+    /* non-fatal: keep original details */
+  }
+  return entries;
+}
+
 // Helper for JSON errors
 function errorResponse(message, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -240,6 +283,7 @@ export async function GET(request) {
         }
       }
 
+      await enrichLabourPurchaseDetails(ledgerEntries);
       return NextResponse.json(ledgerEntries);
     }
 
@@ -287,6 +331,7 @@ export async function GET(request) {
 
     const ledgerEntries = await prisma.ledger.findMany(queryOptions);
 
+    await enrichLabourPurchaseDetails(ledgerEntries);
     return NextResponse.json(ledgerEntries);
   } catch (err) {
     console.error('❌ Error fetching ledger entries:', err);

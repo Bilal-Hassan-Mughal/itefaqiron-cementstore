@@ -988,14 +988,15 @@ export default function DashboardContent({ activeTab }) {
   const [loading, setLoading] = useState(true);
   const [recentActivityData, setRecentActivityData] = useState([]);
   const [allCategories, setAllCategories] = useState([]);
+  const [productCategories, setProductCategories] = useState([]);
   const [allCustomerTypes, setAllCustomerTypes] = useState([]);
 
   const [kpiFilters, setKpiFilters] = useState(last30DaysFilter);
 
   const [monthEndReceiveFilters, setMonthEndReceiveFilters] = useState(() => ({ ...lastNCalendarMonthsFilter(6), cusTypeId: '' }));
   const [monthEndPayFilters, setMonthEndPayFilters] = useState(() => ({ ...lastNCalendarMonthsFilter(6), cusTypeId: '' }));
-  const [monthlyProfitFilters, setMonthlyProfitFilters] = useState(() => buildMonthChartPreset(3));
-  const [monthlySalesFilters, setMonthlySalesFilters] = useState(() => buildMonthChartPreset(3));
+  const [monthlyProfitFilters, setMonthlyProfitFilters] = useState(() => ({ ...buildMonthChartPreset(3), catId: '' }));
+  const [monthlySalesFilters, setMonthlySalesFilters] = useState(() => ({ ...buildMonthChartPreset(3), catId: '' }));
   const [monthlyCreditData, setMonthlyCreditData] = useState([]);
   const [monthlyDebitData, setMonthlyDebitData] = useState([]);
   const [monthlyProfitData, setMonthlyProfitData] = useState([]);
@@ -1158,6 +1159,7 @@ export default function DashboardContent({ activeTab }) {
       if (filters.fromDate) params.set('fromDate', filters.fromDate);
       if (filters.toDate) params.set('toDate', filters.toDate);
       if (filters.cusTypeId) params.set('cusTypeId', filters.cusTypeId);
+      if (filters.catId) params.set('catId', filters.catId);
       if (key === 'monthlyProfit' || key === 'monthlySales') {
         params.set('chartGrain', 'month');
       }
@@ -1393,6 +1395,10 @@ export default function DashboardContent({ activeTab }) {
     if (!needCategories && !needTypes) return;
 
     if (needCategories) {
+      fetch('/api/categories')
+        .then((r) => (r.ok ? r.json() : []))
+        .then((cats) => setProductCategories(Array.isArray(cats) ? cats : cats?.value || []))
+        .catch(() => {});
       fetch('/api/customer-category')
         .then((r) => (r.ok ? r.json() : []))
         .then((cats) => setAllCategories(Array.isArray(cats) ? cats : []))
@@ -2052,12 +2058,37 @@ export default function DashboardContent({ activeTab }) {
             },
             analyticsWidgets.monthlyProfit && {
               key: 'monthly-profit',
-              node: (
+              node: (() => {
+                const selectedProfitCat = productCategories.find(
+                  (c) => String(c.cat_id) === String(monthlyProfitFilters.catId)
+                );
+                return (
             <ReportWidgetShell accent={CHART_COLORS.profit} title="Monthly Profit">
-              <WidgetDateFilter filters={monthlyProfitFilters} onChange={setMonthlyProfitFilters} loading={monthlyProfitLoading} accent={CHART_COLORS.profit} type="months" />
+              <WidgetDateFilter
+                filters={monthlyProfitFilters}
+                onChange={(next) => setMonthlyProfitFilters((prev) => ({ ...next, catId: next.catId !== undefined ? next.catId : prev.catId || '' }))}
+                loading={monthlyProfitLoading}
+                accent={CHART_COLORS.profit}
+                type="months"
+              />
+              <div className="px-4 py-1.5 border-b border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Category</span>
+                <select
+                  value={monthlyProfitFilters.catId || ''}
+                  onChange={(e) => setMonthlyProfitFilters((f) => ({ ...f, catId: e.target.value }))}
+                  className="text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1 focus:outline-none focus:border-blue-500 max-w-[200px]"
+                >
+                  <option value="">All Categories</option>
+                  {productCategories.map((cat) => (
+                    <option key={cat.cat_id} value={cat.cat_id}>
+                      {cat.cat_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <ReportWidgetHeader
                 title="Monthly Profit"
-                subtitle="Net profit · month by month"
+                subtitle={selectedProfitCat ? `${selectedProfitCat.cat_name} · month by month` : 'Net profit · month by month'}
                 icon={TrendingUp}
                 tint={CHART_COLORS.profit.tint}
                 primary={CHART_COLORS.profit.primary}
@@ -2074,20 +2105,50 @@ export default function DashboardContent({ activeTab }) {
               </ReportChartArea>
               <ReportWidgetFooter
                 accent={CHART_COLORS.profit}
-                formula={`Revenue − cost − expenses · ${monthlyProfitList.length} month(s)`}
+                formula={
+                  selectedProfitCat
+                    ? `${selectedProfitCat.cat_name} revenue − cost · ${monthlyProfitList.length} month(s)`
+                    : `Revenue − cost − expenses · ${monthlyProfitList.length} month(s)`
+                }
                 total={`PKR ${fmtAmt(totalProfitVal)}`}
               />
             </ReportWidgetShell>
-              ),
+                );
+              })(),
             },
             analyticsWidgets.monthlySales && {
               key: 'monthly-sales',
-              node: (
+              node: (() => {
+                const selectedSalesCat = productCategories.find(
+                  (c) => String(c.cat_id) === String(monthlySalesFilters.catId)
+                );
+                return (
             <ReportWidgetShell accent={CHART_COLORS.sales} title="Monthly Sales">
-              <WidgetDateFilter filters={monthlySalesFilters} onChange={setMonthlySalesFilters} loading={monthlySalesLoading} accent={CHART_COLORS.sales} type="months" />
+              <WidgetDateFilter
+                filters={monthlySalesFilters}
+                onChange={(next) => setMonthlySalesFilters((prev) => ({ ...next, catId: next.catId !== undefined ? next.catId : prev.catId || '' }))}
+                loading={monthlySalesLoading}
+                accent={CHART_COLORS.sales}
+                type="months"
+              />
+              <div className="px-4 py-1.5 border-b border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Category</span>
+                <select
+                  value={monthlySalesFilters.catId || ''}
+                  onChange={(e) => setMonthlySalesFilters((f) => ({ ...f, catId: e.target.value }))}
+                  className="text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1 focus:outline-none focus:border-blue-500 max-w-[200px]"
+                >
+                  <option value="">All Categories</option>
+                  {productCategories.map((cat) => (
+                    <option key={cat.cat_id} value={cat.cat_id}>
+                      {cat.cat_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <ReportWidgetHeader
                 title="Monthly Sales"
-                subtitle="Total sales volume · month by month"
+                subtitle={selectedSalesCat ? `${selectedSalesCat.cat_name} · month by month` : 'Total sales volume · month by month'}
                 icon={ShoppingCart}
                 tint={CHART_COLORS.sales.tint}
                 primary={CHART_COLORS.sales.primary}
@@ -2104,11 +2165,16 @@ export default function DashboardContent({ activeTab }) {
               </ReportChartArea>
               <ReportWidgetFooter
                 accent={CHART_COLORS.sales}
-                formula={`Sale totals excluding quotations · ${monthlySalesList.length} month(s)`}
+                formula={
+                  selectedSalesCat
+                    ? `${selectedSalesCat.cat_name} sales excluding quotations · ${monthlySalesList.length} month(s)`
+                    : `Sale totals excluding quotations · ${monthlySalesList.length} month(s)`
+                }
                 total={`PKR ${fmtAmt(totalSalesVal)}`}
               />
             </ReportWidgetShell>
-              ),
+                );
+              })(),
             },
           ])}
 

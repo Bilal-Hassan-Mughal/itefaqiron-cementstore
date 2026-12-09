@@ -1871,9 +1871,19 @@ function SalesPageContent() {
     return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
 
+  const [showProductCostInDropdown, setShowProductCostInDropdown] = useState(false);
+  const selectedStoreIdForDropdown = formSelectedStore?.storeid ?? formSelectedStore?.store_id ?? null;
+
   const renderSaleProductOption = useMemo(
-    () => createSaleProductRenderOption({ visibleCrates, toggleVisibleCrate, fmtRateQty }),
-    [visibleCrates, toggleVisibleCrate, fmtRateQty]
+    () =>
+      createSaleProductRenderOption({
+        visibleCrates,
+        toggleVisibleCrate,
+        fmtRateQty,
+        selectedStoreId: selectedStoreIdForDropdown,
+        showAllCost: showProductCostInDropdown,
+      }),
+    [visibleCrates, toggleVisibleCrate, fmtRateQty, selectedStoreIdForDropdown, showProductCostInDropdown]
   );
 
   // Smart amount formatter: rounds to whole numbers (no decimal points)
@@ -3692,7 +3702,7 @@ function SalesPageContent() {
 
         const [customersRes, productsRes, customerTypesRes, storesRes, customerCategoriesRes] = await Promise.all([
           needCustomers ? fetch('/api/customers?dropdown=true') : Promise.resolve(null),
-          needProducts ? fetch('/api/products?dropdown=true&noStoreStock=true') : Promise.resolve(null),
+          needProducts ? fetch('/api/products?dropdown=true') : Promise.resolve(null),
           needCustomerTypes ? fetch('/api/customer-types') : Promise.resolve(null),
           needStores ? fetch('/api/stores') : Promise.resolve(null),
           needCustomerCategories ? fetch('/api/customer-category') : Promise.resolve(null)
@@ -6440,7 +6450,11 @@ function SalesPageContent() {
                         modifiers: [{ name: 'flip', enabled: false }],
                       },
                       paper: {
-                        sx: { width: '100%', minWidth: 280, mt: 0.5 },
+                        sx: { width: '100%', minWidth: 380, mt: 0.5 },
+                      },
+                      listbox: {
+                        showCost: showProductCostInDropdown,
+                        onToggleCost: () => setShowProductCostInDropdown((prev) => !prev),
                       },
                     }}
                     renderOption={renderSaleProductOption}

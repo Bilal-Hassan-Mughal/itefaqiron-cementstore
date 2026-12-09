@@ -548,6 +548,7 @@ function getParticularsBoldRanges(text, entry) {
   );
   addMatch(text.match(/(?:Cash|Bank) Payment for Purchase Update to\s+(.+?)(?:\s-\s|$)/i));
   addMatch(text.match(/Supplier:\s+(.+?)(?:\s*\(|$)/i));
+  addMatch(text.match(/^Out\s+(?:Labour|Delivery)\s+-\s+Purchase\s+#\d+\s+-\s+(.+?)(?:\s*\(Inv:|$)/i));
 
   const inlinePatterns = [
     /\bfrom\s+([^—\-|]+?)(?:\s*[—\-|]|$)/i,
@@ -4179,7 +4180,7 @@ function FinancePageContent() {
                           fontSize: 12,
                           fontWeight: 700,
                           fontVariantNumeric: 'tabular-nums',
-                          color: balance > 0 ? '#b45309' : balance < 0 ? '#15803d' : '#4b5563',
+                          color: balance > 0 ? '#15803d' : balance < 0 ? '#dc2626' : '#4b5563',
                         }}
                       >
                         PKR {fmtAmt(balance)}
@@ -5831,40 +5832,48 @@ function FinancePageContent() {
               const accentColor = isRed ? '#ef4444' : '#16a34a';
 
               const rows = [];
-              rows.push(`<tr style="background:#f9fafb"><td style="padding:10px 14px;border-bottom:1px solid #e5e7eb;font-weight:600">Previous Balance (سابقہ بقایا)</td><td style="padding:10px 14px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:600">${fmt(d.previousBalance)}</td></tr>`);
-              if (d.cashAmount > 0) rows.push(`<tr><td style="padding:10px 14px;border-bottom:1px solid #e5e7eb">Cash${d.cashAcc ? ` (${d.cashAcc.cus_name})` : ''}</td><td style="padding:10px 14px;border-bottom:1px solid #e5e7eb;text-align:right">${fmt(d.cashAmount)}</td></tr>`);
-              if (d.bankAmount > 0) rows.push(`<tr><td style="padding:10px 14px;border-bottom:1px solid #e5e7eb">Bank${d.bankAcc ? ` (${d.bankAcc.cus_name})` : ''}</td><td style="padding:10px 14px;border-bottom:1px solid #e5e7eb;text-align:right">${fmt(d.bankAmount)}</td></tr>`);
-              if (d.discountAmount > 0) rows.push(`<tr><td style="padding:10px 14px;border-bottom:1px solid #e5e7eb">Discount</td><td style="padding:10px 14px;border-bottom:1px solid #e5e7eb;text-align:right">${fmt(d.discountAmount)}</td></tr>`);
-              rows.push(`<tr style="background:#f1f5f9"><td style="padding:10px 14px;border-bottom:1px solid #e5e7eb;font-weight:700">Total Paid</td><td style="padding:10px 14px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:700">${fmt(d.totalAmount)}</td></tr>`);
+              rows.push(`<tr style="background:#f9fafb"><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb;font-weight:600">Previous Balance (سابقہ بقایا)</td><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:600">${fmt(d.previousBalance)}</td></tr>`);
+              if (d.cashAmount > 0) rows.push(`<tr><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb">Cash${d.cashAcc ? ` (${d.cashAcc.cus_name})` : ''}</td><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb;text-align:right">${fmt(d.cashAmount)}</td></tr>`);
+              if (d.bankAmount > 0) rows.push(`<tr><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb">Bank${d.bankAcc ? ` (${d.bankAcc.cus_name})` : ''}</td><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb;text-align:right">${fmt(d.bankAmount)}</td></tr>`);
+              if (d.discountAmount > 0) rows.push(`<tr><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb">Discount</td><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb;text-align:right">${fmt(d.discountAmount)}</td></tr>`);
+              rows.push(`<tr style="background:#f1f5f9"><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb;font-weight:700">Total Paid</td><td style="padding:7px 10px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:700">${fmt(d.totalAmount)}</td></tr>`);
               const remRowBg = isRed ? '#ef4444' : '#16a34a';
-              rows.push(`<tr style="background:${remRowBg}"><td style="padding:12px 14px;color:white;font-weight:700">Remaining Balance (کل بقایا)</td><td style="padding:12px 14px;text-align:right;font-weight:700;color:#ffffff">${d.remainingBalance == null ? '—' : `PKR ${fmt(d.remainingBalance)}`}</td></tr>`);
+              rows.push(`<tr style="background:${remRowBg}"><td style="padding:8px 10px;color:white;font-weight:700">Remaining Balance (کل بقایا)</td><td style="padding:8px 10px;text-align:right;font-weight:700;color:#ffffff">${d.remainingBalance == null ? '—' : `PKR ${fmt(d.remainingBalance)}`}</td></tr>`);
 
               const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Payment Receipt</title>
 <style>
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:Arial,sans-serif;background:white;padding:30px;color:#111}
-  .header-bar{background:${accentColor};color:white;display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-radius:8px 8px 0 0;margin-bottom:0}
-  .header-bar h2{font-size:18px;font-weight:800}
-  .header-bar span{background:rgba(255,255,255,0.25);padding:4px 12px;border-radius:6px;font-size:13px;font-weight:700}
-  .company-box{text-align:center;padding:18px 20px 14px;border-bottom:2px solid #000;margin-bottom:16px}
-  .company-box .name-urdu{font-size:22px;font-weight:bold;direction:rtl}
-  .company-box .address{font-size:13px;direction:rtl;color:#555;margin:4px 0}
-  .company-box .phone{font-size:13px;color:#555;margin:4px 0}
-  .company-box .voucher-type{font-size:15px;font-weight:800;letter-spacing:1px;margin-top:10px;text-transform:uppercase}
-  .meta{display:flex;justify-content:space-between;padding:0 4px 14px;border-bottom:1px solid #e5e7eb;margin-bottom:16px}
-  .meta p{font-size:13px;margin:3px 0;line-height:1.5}
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  html,body{margin:0;padding:0;background:white;color:#111;font-family:Arial,sans-serif}
+  body{padding:12px}
+  .receipt-sheet{width:100%;max-width:136mm;margin:0 auto}
+  .header-bar{background:${accentColor};color:white;display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-radius:6px 6px 0 0;margin-bottom:0}
+  .header-bar h2{font-size:15px;font-weight:800}
+  .header-bar span{background:rgba(255,255,255,0.25);padding:3px 9px;border-radius:5px;font-size:11.5px;font-weight:700}
+  .receipt-body{border:1px solid #ddd;border-top:none;border-radius:0 0 6px 6px;padding:0 14px 12px}
+  .company-box{text-align:center;padding:10px 8px 8px;border-bottom:2px solid #000;margin-bottom:10px}
+  .company-box .name-urdu{font-size:19px;font-weight:bold;direction:rtl;line-height:1.25}
+  .company-box .address{font-size:11.5px;direction:rtl;color:#555;margin:2px 0}
+  .company-box .phone{font-size:11.5px;color:#555;margin:2px 0}
+  .company-box .voucher-type{font-size:13px;font-weight:800;letter-spacing:0.8px;margin-top:6px;text-transform:uppercase}
+  .meta{display:flex;justify-content:space-between;gap:10px;padding:0 2px 8px;border-bottom:1px solid #e5e7eb;margin-bottom:10px}
+  .meta p{font-size:11.5px;margin:2px 0;line-height:1.35}
   .meta strong{color:#111}
-  table{width:100%;border-collapse:collapse;border:1px solid #000;border-radius:6px;overflow:hidden;margin-bottom:24px}
-  thead th{background:#f3f4f6;padding:10px 14px;text-align:left;font-size:13px;font-weight:700;border-bottom:2px solid #000}
+  table{width:100%;border-collapse:collapse;border:1px solid #000;border-radius:5px;overflow:hidden;margin-bottom:14px}
+  thead th{background:#f3f4f6;padding:7px 10px;text-align:left;font-size:12px;font-weight:700;border-bottom:2px solid #000}
   thead th:last-child{text-align:right}
-  td{font-size:13px}
-  .sig{display:flex;justify-content:space-between;margin-top:36px;padding-top:8px}
-  .sig-box{text-align:center;flex:1;margin:0 20px}
-  .sig-line{border-top:1px solid #000;padding-top:6px;font-size:12px;color:#555}
-  @media print{body{padding:10px}@page{margin:10mm}}
+  td{font-size:12px}
+  .sig{display:flex;justify-content:space-between;margin-top:24px;padding-top:4px}
+  .sig-box{text-align:center;flex:1;margin:0 14px}
+  .sig-line{border-top:1px solid #000;padding-top:4px;font-size:11px;color:#555}
+  @media print{
+    @page{size:A5 portrait;margin:4mm 6mm}
+    html,body{margin:0!important;padding:0!important}
+    .receipt-sheet{max-width:100%;margin:0}
+  }
 </style></head><body>
+<div class="receipt-sheet">
 <div class="header-bar"><h2>${d.type === 'PAY' ? 'Payment Receipt' : 'Receipt - Payment Received'}</h2><span>PAY-${d.paymentId}</span></div>
-<div style="border:1px solid #ddd;border-top:none;border-radius:0 0 8px 8px;padding:0 20px 20px">
+<div class="receipt-body">
   <div class="company-box">
     <div class="name-urdu">اتفاق آئرن اینڈ سیمنٹ سٹور</div>
     <div class="address">گجرات سرگودھا روڈ، پاہڑیانوالی</div>
@@ -5893,16 +5902,17 @@ function FinancePageContent() {
     <div class="sig-box"><div class="sig-line">Authorized Signature</div></div>
   </div>
 </div>
+</div>
 <script>window.onload=function(){window.print();}<\/script>
 </body></html>`;
 
-              const win = window.open('', '_blank', 'width=800,height=700');
+              const win = window.open('', '_blank', 'width=620,height=760');
               win.document.write(html);
               win.document.close();
             }}
             sx={{ bgcolor: '#1e293b', '&:hover': { bgcolor: '#0f172a' } }}
           >
-            Print A4
+            Print A5
           </Button>
         </DialogActions>
       </Dialog>

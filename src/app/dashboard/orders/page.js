@@ -5,6 +5,8 @@ import { getCreatedByName } from '@/lib/date-helper';
 import { BRAND } from '@/lib/brand-theme';
 import { useSearchParams } from 'next/navigation';
 import DashboardLayout from '../components/dashboard-layout';
+import { SaleProductDropdownListbox, createSaleProductRenderOption } from '../sales/components/SaleDropdownListbox';
+import { SALE_DROPDOWN_POPPER_SX } from '../sales/components/sale-utils';
 import DateFilterInput from '../components/date-filter-input';
 import { usePinAuth } from '../../hooks/usePinAuth';
 import BiometricAuthDialog from '../components/BiometricAuthDialog';
@@ -477,7 +479,7 @@ const ORDER_ENTRY_ROW2_SX = {
   gridTemplateColumns: {
     xs: '1fr 1fr',
     sm: 'repeat(3, minmax(0, 1fr))',
-    md: 'minmax(0, 2.35fr) minmax(0, 1.15fr) minmax(0, 0.7fr) minmax(0, 0.85fr) minmax(0, 0.85fr) minmax(0, 0.7fr) 44px',
+    md: 'minmax(0, 2.1fr) minmax(0, 1.15fr) minmax(0, 0.7fr) minmax(0, 0.85fr) minmax(0, 0.85fr) minmax(100px, 0.95fr) 44px',
   },
   gap: { xs: 1.5, md: 1.75 },
   alignItems: 'end',
@@ -781,16 +783,55 @@ function OrdersPageContent() {
   // Bill type state
   const [billType, setBillType] = useState(initialType);
 
-  // Customer creation popup state
+  // Customer creation / edit popup state
   const [customerPopupOpen, setCustomerPopupOpen] = useState(false);
+  const [editingCustomerId, setEditingCustomerId] = useState(null);
   const [customerTypeOpen, setCustomerTypeOpen] = useState(false);
   const [customerCategories, setCustomerCategories] = useState([]);
   const [cities, setCities] = useState([]);
   const customerNameInputRef = useRef(null);
 
-  // Open customer popup and focus Account Name first (do NOT pre-select Account Type)
+  // Open customer popup in CREATE mode and focus Account Name first (do NOT pre-select Account Type)
   const handleOpenCustomerPopup = (preferredType = 'customer') => {
+    setEditingCustomerId(null);
     setNewCustomer(prev => ({ ...prev, cus_type: '' }));
+    setCustomerPopupOpen(true);
+    setTimeout(() => {
+      setCustomerTypeOpen(false);
+      setTimeout(() => customerNameInputRef.current?.focus(), 50);
+    }, 80);
+  };
+
+  // Open customer popup in EDIT mode for the currently selected customer (preserves order creation state)
+  const handleOpenEditCustomerPopup = async () => {
+    if (!formSelectedCustomer?.cus_id) return;
+    let c = formSelectedCustomer;
+    try {
+      const res = await fetch(`/api/customers?id=${formSelectedCustomer.cus_id}`);
+      if (res.ok) {
+        const fresh = await res.json();
+        if (fresh?.cus_id) c = fresh;
+      }
+    } catch {
+      /* fallback to formSelectedCustomer */
+    }
+    setEditingCustomerId(c.cus_id);
+    setNewCustomer({
+      cus_name: c.cus_name || '',
+      cus_phone_no: c.cus_phone_no || '',
+      cus_phone_no2: c.cus_phone_no2 || '',
+      cus_reference: c.cus_reference || '',
+      cus_account_info: c.cus_account_info || '',
+      cus_address: c.cus_address || '',
+      other: c.other || '',
+      cus_category: c.cus_category || c.customer_category?.cus_cat_id || '',
+      cus_type: c.cus_type || c.customer_type?.cus_type_id || '',
+      cus_balance: c.cus_balance ?? 0,
+      CNIC: c.CNIC || '',
+      NTN_NO: c.NTN_NO || '',
+      name_urdu: c.name_urdu || '',
+      city_id: c.city_id || c.city?.city_id || '',
+    });
     setCustomerPopupOpen(true);
     setTimeout(() => {
       setCustomerTypeOpen(false);
@@ -894,7 +935,34 @@ function OrdersPageContent() {
     setScreenStack([initialState]);
     setCurrentScreenIndex(0);
     console.log('✅ Screen 1 initialized for orders');
+
+    // Restore in-progress order creation draft if user navigated away and came back
+    try {
+      const savedDraftRaw = localStorage.getItem('orders_create_draft_state_v1');
+      if (savedDraftRaw) {
+        const draft = JSON.parse(savedDraftRaw);
+        const hasDraftContent = Boolean(
+          draft?.formSelectedCustomer ||
+          (Array.isArray(draft?.productTableData) && draft.productTableData.length > 0) ||
+          draft?.paymentData?.notes ||
+          draft?.paymentData?.cash ||
+          draft?.paymentData?.bank ||
+          draft?.paymentData?.discount ||
+          draft?.paymentData?.labour ||
+          draft?.paymentData?.deliveryCharges
+        );
+        if (hasDraftContent) {
+          setCurrentView('create');
+          if (draft.editSaleId) setEditSaleId(draft.editSaleId);
+          restoreScreenState(draft);
+        }
+      }
+    } catch {
+      /* ignore corrupted draft */
+    }
   }, []); // Run only once on component mount
+
+
 
   // Capture current form state (deep copy to avoid reference issues)
   const captureScreenState = () => {
@@ -1741,6 +1809,7 @@ function OrdersPageContent() {
         setSavingBill(false);
         showSnackbar(successMessage, 'success');
 
+        try { localStorage.removeItem('orders_create_draft_state_v1'); } catch {}
         resetOrderCreateForm();
 
         void (async () => {
@@ -2000,6 +2069,7 @@ function OrdersPageContent() {
 
   const handleCloseCustomerPopup = () => {
     setCustomerPopupOpen(false);
+    setEditingCustomerId(null);
     setNewCustomer({
       cus_name: '',
       cus_phone_no: '',
@@ -2063,27 +2133,52 @@ function OrdersPageContent() {
         city_id: newCustomer.city_id || null
       };
 
+      const isEditingCustomer = Boolean(editingCustomerId);
       const response = await fetch('/api/customers', {
-        method: 'POST',
+        method: isEditingCustomer ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(customerData),
+        body: JSON.stringify(isEditingCustomer ? { id: editingCustomerId, ...customerData } : customerData),
       });
 
       if (response.ok) {
-        const createdCustomer = await response.json();
-        showSnackbar('Customer created successfully', 'success');
+        const savedCustomer = await response.json();
+        showSnackbar(
+          isEditingCustomer ? 'Customer updated successfully' : 'Customer created successfully',
+          'success'
+        );
         handleCloseCustomerPopup();
-        // Refresh customers list
-        await fetchData();
-        // Auto-select the newly created customer in the form
-        if (createdCustomer && createdCustomer.cus_id) {
-          applySelectedCustomer(createdCustomer);
+
+        if (isEditingCustomer && savedCustomer?.cus_id) {
+          // Update customer in lists and current order WITHOUT resetting order creation state
+          setCustomers((prev) =>
+            prev.map((c) => (c.cus_id === savedCustomer.cus_id ? { ...c, ...savedCustomer } : c))
+          );
+          setFormSelectedCustomer((prev) =>
+            prev?.cus_id === savedCustomer.cus_id ? { ...prev, ...savedCustomer } : prev
+          );
+          setSales((prev) =>
+            prev.map((s) =>
+              s.cus_id === savedCustomer.cus_id
+                ? { ...s, customer: { ...(s.customer || {}), ...savedCustomer } }
+                : s
+            )
+          );
+        } else {
+          // Refresh customers list
+          await fetchData();
+          // Auto-select the newly created customer in the form
+          if (savedCustomer && savedCustomer.cus_id) {
+            applySelectedCustomer(savedCustomer);
+          }
         }
       } else {
         const errorData = await response.json();
-        showSnackbar(errorData.error || errorData.message || 'Error creating customer', 'error');
+        showSnackbar(
+          errorData.error || errorData.message || (isEditingCustomer ? 'Error updating customer' : 'Error creating customer'),
+          'error'
+        );
       }
     } catch (error) {
       console.error('Error creating customer:', error);
@@ -2781,6 +2876,152 @@ function OrdersPageContent() {
 
   // Edit sale state
   const [editSaleId, setEditSaleId] = useState(null);
+  const [showProductCostInDropdown, setShowProductCostInDropdown] = useState(false);
+
+  const selectedOrderStoreId = formSelectedStore?.storeid ?? formSelectedStore?.store_id ?? null;
+  const renderOrderProductOption = useMemo(
+    () =>
+      createSaleProductRenderOption({
+        visibleCrates,
+        toggleVisibleCrate,
+        fmtRateQty: fmtAmt,
+        selectedStoreId: selectedOrderStoreId,
+        showAllCost: showProductCostInDropdown,
+      }),
+    [visibleCrates, toggleVisibleCrate, selectedOrderStoreId, showProductCostInDropdown]
+  );
+
+  // Add Product popup state (preserves order creation state)
+  const [productPopupOpen, setProductPopupOpen] = useState(false);
+  const [productCategoriesList, setProductCategoriesList] = useState([]);
+  const [productSubCategoriesList, setProductSubCategoriesList] = useState([]);
+  const [isSavingProduct, setIsSavingProduct] = useState(false);
+  const [newProductForm, setNewProductForm] = useState({
+    pro_title: '',
+    cat_id: '',
+    sub_cat_id: '',
+    pro_unit: 'pcs',
+    pro_cost_price: '',
+    pro_sale_price: '',
+  });
+
+  const handleOpenAddProductPopup = async () => {
+    setNewProductForm({
+      pro_title: '',
+      cat_id: '',
+      sub_cat_id: '',
+      pro_unit: 'pcs',
+      pro_cost_price: '',
+      pro_sale_price: '',
+    });
+    setProductPopupOpen(true);
+    try {
+      if (productCategoriesList.length === 0 || productSubCategoriesList.length === 0) {
+        const [catRes, subRes] = await Promise.all([
+          fetch('/api/categories'),
+          fetch('/api/subcategories'),
+        ]);
+        if (catRes.ok) {
+          const cats = await catRes.json();
+          setProductCategoriesList(Array.isArray(cats) ? cats : cats?.value || []);
+        }
+        if (subRes.ok) {
+          const subs = await subRes.json();
+          setProductSubCategoriesList(Array.isArray(subs) ? subs : subs?.value || []);
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleCreateProductFromOrder = async () => {
+    if (!newProductForm.pro_title.trim()) {
+      showSnackbar('Product title is required', 'error');
+      return;
+    }
+    if (!newProductForm.cat_id) {
+      showSnackbar('Category is required', 'error');
+      return;
+    }
+    if (!newProductForm.sub_cat_id) {
+      showSnackbar('Subcategory is required', 'error');
+      return;
+    }
+    try {
+      setIsSavingProduct(true);
+      const res = await fetch('/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pro_title: newProductForm.pro_title.trim(),
+          cat_id: parseInt(newProductForm.cat_id, 10),
+          sub_cat_id: parseInt(newProductForm.sub_cat_id, 10),
+          pro_unit: newProductForm.pro_unit?.trim() || 'pcs',
+          pro_cost_price: parseFloat(newProductForm.pro_cost_price) || 0,
+          pro_sale_price: parseFloat(newProductForm.pro_sale_price) || 0,
+        }),
+      });
+      if (res.ok) {
+        const created = await res.json();
+        showSnackbar('Product added successfully', 'success');
+        setProductPopupOpen(false);
+        if (created?.pro_id) {
+          setProducts((prev) => [created, ...prev]);
+          setFormSelectedProduct(created);
+        }
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showSnackbar(err.error || 'Error adding product', 'error');
+      }
+    } catch {
+      showSnackbar('Error adding product', 'error');
+    } finally {
+      setIsSavingProduct(false);
+    }
+  };
+
+  // Auto-persist order creation state so navigating away (e.g. to Purchases) preserves progress
+  useEffect(() => {
+    if (currentView !== 'create' || isRestoringScreen) return;
+    const hasDraftContent = Boolean(
+      formSelectedCustomer ||
+      productTableData.length > 0 ||
+      paymentData?.notes ||
+      paymentData?.cash ||
+      paymentData?.bank ||
+      paymentData?.discount ||
+      paymentData?.labour ||
+      paymentData?.deliveryCharges
+    );
+    try {
+      if (hasDraftContent) {
+        const snapshot = {
+          ...captureScreenState(),
+          editSaleId: editSaleId || null,
+        };
+        localStorage.setItem('orders_create_draft_state_v1', JSON.stringify(snapshot));
+      } else {
+        localStorage.removeItem('orders_create_draft_state_v1');
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+  }, [
+    currentView,
+    isRestoringScreen,
+    formSelectedCustomer,
+    selectedCustomerType,
+    formSelectedStore,
+    productTableData,
+    paymentData,
+    billType,
+    formSelectedProduct,
+    productFormData,
+    newTransport,
+    transportAccounts,
+    editSaleId,
+  ]);
 
   const handleEdit = async (sale) => {
     try {
@@ -3021,21 +3262,64 @@ function OrdersPageContent() {
                 </Typography>
               </Box>
             </Box>
-            <Button
-              variant="outlined"
-              startIcon={<AddIcon />}
-              onClick={handleOpenCustomerPopup}
-              sx={{
-                borderColor: '#6f42c1',
-                color: '#6f42c1',
-                '&:hover': {
-                  borderColor: '#5a2d91',
-                  backgroundColor: '#f8f5ff'
-                }
-              }}
-            >
-              Create Customer
-            </Button>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 1, ml: 'auto' }}>
+              {formSelectedCustomer?.cus_id && (
+                <Button
+                  variant="contained"
+                  size="small"
+                  startIcon={<EditIcon />}
+                  onClick={handleOpenEditCustomerPopup}
+                  sx={{
+                    bgcolor: '#0284c7',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                    textTransform: 'none',
+                    px: 1.75,
+                    borderRadius: 1.5,
+                    boxShadow: '0 2px 6px rgba(2, 132, 199, 0.25)',
+                    '&:hover': { bgcolor: '#0369a1' },
+                  }}
+                >
+                  Edit Customer
+                </Button>
+              )}
+              <Button
+                variant="contained"
+                size="small"
+                startIcon={<AddIcon />}
+                onClick={handleOpenCustomerPopup}
+                sx={{
+                  bgcolor: '#4f46e5',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  textTransform: 'none',
+                  px: 1.75,
+                  borderRadius: 1.5,
+                  boxShadow: '0 2px 6px rgba(79, 70, 229, 0.25)',
+                  '&:hover': { bgcolor: '#4338ca' },
+                }}
+              >
+                Create Customer
+              </Button>
+              <Button
+                variant="contained"
+                size="small"
+                startIcon={<AddIcon />}
+                onClick={handleOpenAddProductPopup}
+                sx={{
+                  bgcolor: '#059669',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  textTransform: 'none',
+                  px: 1.75,
+                  borderRadius: 1.5,
+                  boxShadow: '0 2px 6px rgba(5, 150, 105, 0.25)',
+                  '&:hover': { bgcolor: '#047857' },
+                }}
+              >
+                Add Product
+              </Button>
+            </Box>
           </Box>
 
           {/* Screen Navigation */}
@@ -3386,42 +3670,24 @@ function OrdersPageContent() {
                       getOptionLabel={(option) => option.pro_title || ''}
                       getOptionKey={(option) => option.pro_id}
                       filterOptions={filterOrderProducts}
-                      ListboxProps={{ sx: { maxHeight: 130 } }}
-                      renderOption={(props, option) => {
-                        const { key, ...optionProps } = props;
-                        return (
-                          <li
-                            key={option.pro_id ?? key}
-                            {...optionProps}
-                            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
-                          >
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                              <Typography sx={{ fontWeight: 500 }}>{option.pro_title}</Typography>
-                              {option.pro_code && (
-                                <Typography variant="caption" sx={{ color: 'text.secondary', ml: 0.5 }}>#{option.pro_code}</Typography>
-                              )}
-                            </Box>
-
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                              {visibleCrates.includes(option.pro_id) && (
-                                <Typography variant="body2" sx={{ color: 'text.secondary', mr: 1 }}>
-                                  {option.pro_crate ? 'PKR ' + fmtAmt(option.pro_crate) : 'N/A'}
-                                </Typography>
-                              )}
-
-                              <IconButton
-                                size="small"
-                                tabIndex={-1}
-                                onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
-                                onClick={(e) => { e.stopPropagation(); e.preventDefault(); toggleVisibleCrate(option.pro_id); }}
-                                aria-label={visibleCrates.includes(option.pro_id) ? 'Hide purchase rate' : 'Show purchase rate'}
-                              >
-                                <VisibilityIcon fontSize="small" />
-                              </IconButton>
-                            </Box>
-                          </li>
-                        );
+                      slots={{ listbox: SaleProductDropdownListbox }}
+                      slotProps={{
+                        popper: {
+                          sx: {
+                            ...SALE_DROPDOWN_POPPER_SX,
+                            width: '100%',
+                          },
+                          modifiers: [{ name: 'flip', enabled: false }],
+                        },
+                        paper: {
+                          sx: { width: '100%', minWidth: 380, mt: 0.5 },
+                        },
+                        listbox: {
+                          showCost: showProductCostInDropdown,
+                          onToggleCost: () => setShowProductCostInDropdown((prev) => !prev),
+                        },
                       }}
+                      renderOption={renderOrderProductOption}
                       value={formSelectedProduct}
                       onChange={(event, newValue) => {
                         console.log('🔍 Product selected:', newValue);
@@ -5492,10 +5758,10 @@ function OrdersPageContent() {
             </Avatar>
             <Box>
               <Typography variant="h6" sx={{ fontWeight: 800, letterSpacing: '-0.01em', lineHeight: 1.2, fontSize: '1.1rem' }}>
-                Add New Customer Account
+                {editingCustomerId ? 'Edit Customer Account' : 'Add New Customer Account'}
               </Typography>
               <Typography variant="caption" sx={{ opacity: 0.85, fontWeight: 500, fontSize: '0.78rem' }}>
-                Create a new customer profile and ledger account
+                {editingCustomerId ? 'Update customer details without losing your current order' : 'Create a new customer profile and ledger account'}
               </Typography>
             </Box>
           </Box>
@@ -6240,9 +6506,104 @@ function OrdersPageContent() {
                 '&:hover': { background: 'linear-gradient(135deg, #4338ca 0%, #312e81 100%)', boxShadow: '0 6px 20px rgba(79, 70, 229, 0.5)' }
               }}
             >
-              {isSavingCustomer ? 'Saving...' : 'Create Customer Account'}
+              {isSavingCustomer ? 'Saving...' : (editingCustomerId ? 'Update Customer Account' : 'Create Customer Account')}
             </Button>
           </Box>
+        </DialogActions>
+      </Dialog>
+
+      {/* Add Product Dialog (from Order Page) */}
+      <Dialog
+        open={productPopupOpen}
+        onClose={() => setProductPopupOpen(false)}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: '14px', overflow: 'hidden' } }}
+      >
+        <DialogTitle component="div" sx={{ background: 'linear-gradient(135deg, #059669 0%, #047857 100%)', color: 'white', px: 3, py: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Typography variant="h6" sx={{ fontWeight: 800, fontSize: '1.05rem' }}>
+            Add New Product
+          </Typography>
+          <IconButton onClick={() => setProductPopupOpen(false)} sx={{ color: 'white' }}>
+            <CloseIcon />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent sx={{ p: 3, bgcolor: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 2, pt: '20px !important' }}>
+          <TextField
+            label="Product Name *"
+            fullWidth
+            size="small"
+            value={newProductForm.pro_title}
+            onChange={(e) => setNewProductForm((p) => ({ ...p, pro_title: e.target.value }))}
+            sx={{ bgcolor: '#fff' }}
+          />
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+            <FormControl fullWidth size="small" sx={{ bgcolor: '#fff' }}>
+              <InputLabel>Category *</InputLabel>
+              <Select
+                label="Category *"
+                value={newProductForm.cat_id}
+                onChange={(e) => setNewProductForm((p) => ({ ...p, cat_id: e.target.value, sub_cat_id: '' }))}
+              >
+                {productCategoriesList.map((cat) => (
+                  <MenuItem key={cat.cat_id} value={cat.cat_id}>{cat.cat_name}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <FormControl fullWidth size="small" sx={{ bgcolor: '#fff' }}>
+              <InputLabel>Subcategory *</InputLabel>
+              <Select
+                label="Subcategory *"
+                value={newProductForm.sub_cat_id}
+                onChange={(e) => setNewProductForm((p) => ({ ...p, sub_cat_id: e.target.value }))}
+              >
+                {productSubCategoriesList
+                  .filter((s) => !newProductForm.cat_id || Number(s.cat_id) === Number(newProductForm.cat_id))
+                  .map((sub) => (
+                    <MenuItem key={sub.sub_cat_id} value={sub.sub_cat_id}>{sub.sub_cat_name}</MenuItem>
+                  ))}
+              </Select>
+            </FormControl>
+          </Box>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 1.5 }}>
+            <TextField
+              label="Unit"
+              size="small"
+              value={newProductForm.pro_unit}
+              onChange={(e) => setNewProductForm((p) => ({ ...p, pro_unit: e.target.value }))}
+              sx={{ bgcolor: '#fff' }}
+            />
+            <TextField
+              label="Cost Price"
+              type="number"
+              size="small"
+              value={newProductForm.pro_cost_price}
+              onChange={(e) => setNewProductForm((p) => ({ ...p, pro_cost_price: e.target.value }))}
+              sx={{ bgcolor: '#fff' }}
+            />
+            <TextField
+              label="Sale Price"
+              type="number"
+              size="small"
+              value={newProductForm.pro_sale_price}
+              onChange={(e) => setNewProductForm((p) => ({ ...p, pro_sale_price: e.target.value }))}
+              sx={{ bgcolor: '#fff' }}
+            />
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2, bgcolor: '#fff', borderTop: '1px solid #e2e8f0' }}>
+          <Button onClick={() => setProductPopupOpen(false)} sx={{ color: '#64748b', textTransform: 'none', fontWeight: 600 }}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            onClick={handleCreateProductFromOrder}
+            disabled={isSavingProduct}
+            startIcon={isSavingProduct ? <CircularProgress size={16} color="inherit" /> : null}
+            sx={{ bgcolor: '#059669', '&:hover': { bgcolor: '#047857' }, textTransform: 'none', fontWeight: 700, px: 3 }}
+          >
+            {isSavingProduct ? 'Saving...' : 'Save Product'}
+          </Button>
         </DialogActions>
       </Dialog>
 

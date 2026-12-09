@@ -99,6 +99,8 @@ export async function GET(request) {
     const toDate = searchParams.get('toDate') || fallback.toDate;
     const cusTypeIdRaw = searchParams.get('cusTypeId');
     const cusTypeId = cusTypeIdRaw && !isNaN(parseInt(cusTypeIdRaw)) ? parseInt(cusTypeIdRaw) : null;
+    const catIdRaw = searchParams.get('catId');
+    const catId = catIdRaw && !isNaN(parseInt(catIdRaw, 10)) ? parseInt(catIdRaw, 10) : null;
 
     if (!isPkDate(fromDate) || !isPkDate(toDate)) {
       return NextResponse.json(
@@ -190,76 +192,146 @@ export async function GET(request) {
         ORDER BY period ASC
       `;
 
-    const [ledgerRows, salesRows, profitRows, expenseRows] = await Promise.all([
-      ledgerFlowQuery,
-      prisma.$queryRaw`
-        SELECT
-          ${getChartPeriodExpr('s')} AS period,
-          SUM(s.total_amount) AS total_sales,
-          COUNT(s.sale_id) AS total_orders
-        FROM ${sales} s
-        INNER JOIN ${customers} c ON s.cus_id = c.cus_id
-        WHERE ${salesBranchS}
-          AND s.bill_type = 'BILL'
-          AND s.created_at >= ${startDate}
-          AND s.created_at <= ${endDate}
-          ${customerTypeFilterS}
-        GROUP BY period
-        ORDER BY period ASC
-      `,
-      prisma.$queryRaw`
-        SELECT
-          period,
-          SUM(revenue) AS revenue,
-          SUM(cost) AS cost
-        FROM (
+    const salesQuery = catId
+      ? prisma.$queryRaw`
           SELECT
             ${getChartPeriodExpr('s')} AS period,
-            s.sale_id,
-            MAX(CAST(s.total_amount - s.shipping_amount - s.labour_charges AS DECIMAL(18,2))) AS revenue,
-            SUM(CAST(COALESCE(NULLIF(p.pro_cost_price, 0), NULLIF(p.pro_crate, 0), NULLIF(p.pro_baser_price, 0), 0) * sd.qnty AS DECIMAL(18,2))) AS cost
+            SUM(CAST(sd.net_total AS DECIMAL(18,2))) AS total_sales,
+            COUNT(DISTINCT s.sale_id) AS total_orders
           FROM ${sales} s
-          JOIN ${saleDetails} sd ON s.sale_id = sd.sale_id
-          JOIN ${products} p ON sd.pro_id = p.pro_id
-          JOIN ${customers} c ON s.cus_id = c.cus_id
+          INNER JOIN ${saleDetails} sd ON s.sale_id = sd.sale_id
+          INNER JOIN ${products} p ON sd.pro_id = p.pro_id
+          INNER JOIN ${customers} c ON s.cus_id = c.cus_id
+          WHERE ${salesBranchS}
+            AND s.bill_type = 'BILL'
+            AND s.created_at >= ${startDate}
+            AND s.created_at <= ${endDate}
+            AND p.cat_id = ${catId}
+            ${customerTypeFilterS}
+          GROUP BY period
+          ORDER BY period ASC
+        `
+      : prisma.$queryRaw`
+          SELECT
+            ${getChartPeriodExpr('s')} AS period,
+            SUM(s.total_amount) AS total_sales,
+            COUNT(s.sale_id) AS total_orders
+          FROM ${sales} s
+          INNER JOIN ${customers} c ON s.cus_id = c.cus_id
           WHERE ${salesBranchS}
             AND s.bill_type = 'BILL'
             AND s.created_at >= ${startDate}
             AND s.created_at <= ${endDate}
             ${customerTypeFilterS}
-          GROUP BY s.sale_id, period
+          GROUP BY period
+          ORDER BY period ASC
+        `;
 
-          UNION ALL
-
+    const profitQuery = catId
+      ? prisma.$queryRaw`
           SELECT
-            ${getChartPeriodExpr('sr')} AS period,
-            sr.return_id,
-            -MAX(CAST(sr.total_amount - sr.discount - sr.labour_charges - sr.shipping_amount AS DECIMAL(18,2))) AS revenue,
-            -SUM(CAST(COALESCE(NULLIF(p.pro_cost_price, 0), NULLIF(p.pro_crate, 0), NULLIF(p.pro_baser_price, 0), 0) * srd.qnty AS DECIMAL(18,2))) AS cost
-          FROM ${saleReturns} sr
-          JOIN ${saleReturnDetails} srd ON sr.return_id = srd.return_id
-          JOIN ${products} p ON srd.pro_id = p.pro_id
-          JOIN ${customers} c ON sr.cus_id = c.cus_id
-          WHERE ${returnsBranch}
-            AND sr.created_at >= ${startDate}
-            AND sr.created_at <= ${endDate}
-            ${customerTypeFilterS}
-          GROUP BY sr.return_id, period
-        ) combined
-        GROUP BY period
-        ORDER BY period ASC
-      `,
-      prisma.$queryRaw`
-        SELECT
-          ${getChartPeriodExpr()} AS period,
-          SUM(exp_amount) AS total_expense
-        FROM ${expenses}
-        WHERE ${expenseBranch}
-          AND created_at >= ${startDate}
-          AND created_at <= ${endDate}
-        GROUP BY period
-        ORDER BY period ASC
-      `,
+            period,
+            SUM(revenue) AS revenue,
+            SUM(cost) AS cost
+          FROM (
+            SELECT
+              ${getChartPeriodExpr('s')} AS period,
+              SUM(CAST(sd.net_total AS DECIMAL(18,2))) AS revenue,
+              SUM(CAST(COALESCE(NULLIF(p.pro_cost_price, 0), NULLIF(p.pro_crate, 0), NULLIF(p.pro_baser_price, 0), 0) * sd.qnty AS DECIMAL(18,2))) AS cost
+            FROM ${sales} s
+            JOIN ${saleDetails} sd ON s.sale_id = sd.sale_id
+            JOIN ${products} p ON sd.pro_id = p.pro_id
+            JOIN ${customers} c ON s.cus_id = c.cus_id
+            WHERE ${salesBranchS}
+              AND s.bill_type = 'BILL'
+              AND s.created_at >= ${startDate}
+              AND s.created_at <= ${endDate}
+              AND p.cat_id = ${catId}
+              ${customerTypeFilterS}
+            GROUP BY period
+
+            UNION ALL
+
+            SELECT
+              ${getChartPeriodExpr('sr')} AS period,
+              -SUM(CAST(srd.net_total AS DECIMAL(18,2))) AS revenue,
+              -SUM(CAST(COALESCE(NULLIF(p.pro_cost_price, 0), NULLIF(p.pro_crate, 0), NULLIF(p.pro_baser_price, 0), 0) * srd.qnty AS DECIMAL(18,2))) AS cost
+            FROM ${saleReturns} sr
+            JOIN ${saleReturnDetails} srd ON sr.return_id = srd.return_id
+            JOIN ${products} p ON srd.pro_id = p.pro_id
+            JOIN ${customers} c ON sr.cus_id = c.cus_id
+            WHERE ${returnsBranch}
+              AND sr.created_at >= ${startDate}
+              AND sr.created_at <= ${endDate}
+              AND p.cat_id = ${catId}
+              ${customerTypeFilterS}
+            GROUP BY period
+          ) combined
+          GROUP BY period
+          ORDER BY period ASC
+        `
+      : prisma.$queryRaw`
+          SELECT
+            period,
+            SUM(revenue) AS revenue,
+            SUM(cost) AS cost
+          FROM (
+            SELECT
+              ${getChartPeriodExpr('s')} AS period,
+              s.sale_id,
+              MAX(CAST(s.total_amount - s.shipping_amount - s.labour_charges AS DECIMAL(18,2))) AS revenue,
+              SUM(CAST(COALESCE(NULLIF(p.pro_cost_price, 0), NULLIF(p.pro_crate, 0), NULLIF(p.pro_baser_price, 0), 0) * sd.qnty AS DECIMAL(18,2))) AS cost
+            FROM ${sales} s
+            JOIN ${saleDetails} sd ON s.sale_id = sd.sale_id
+            JOIN ${products} p ON sd.pro_id = p.pro_id
+            JOIN ${customers} c ON s.cus_id = c.cus_id
+            WHERE ${salesBranchS}
+              AND s.bill_type = 'BILL'
+              AND s.created_at >= ${startDate}
+              AND s.created_at <= ${endDate}
+              ${customerTypeFilterS}
+            GROUP BY s.sale_id, period
+
+            UNION ALL
+
+            SELECT
+              ${getChartPeriodExpr('sr')} AS period,
+              sr.return_id,
+              -MAX(CAST(sr.total_amount - sr.discount - sr.labour_charges - sr.shipping_amount AS DECIMAL(18,2))) AS revenue,
+              -SUM(CAST(COALESCE(NULLIF(p.pro_cost_price, 0), NULLIF(p.pro_crate, 0), NULLIF(p.pro_baser_price, 0), 0) * srd.qnty AS DECIMAL(18,2))) AS cost
+            FROM ${saleReturns} sr
+            JOIN ${saleReturnDetails} srd ON sr.return_id = srd.return_id
+            JOIN ${products} p ON srd.pro_id = p.pro_id
+            JOIN ${customers} c ON sr.cus_id = c.cus_id
+            WHERE ${returnsBranch}
+              AND sr.created_at >= ${startDate}
+              AND sr.created_at <= ${endDate}
+              ${customerTypeFilterS}
+            GROUP BY sr.return_id, period
+          ) combined
+          GROUP BY period
+          ORDER BY period ASC
+        `;
+
+    const expenseQuery = catId
+      ? Promise.resolve([])
+      : prisma.$queryRaw`
+          SELECT
+            ${getChartPeriodExpr()} AS period,
+            SUM(exp_amount) AS total_expense
+          FROM ${expenses}
+          WHERE ${expenseBranch}
+            AND created_at >= ${startDate}
+            AND created_at <= ${endDate}
+          GROUP BY period
+          ORDER BY period ASC
+        `;
+
+    const [ledgerRows, salesRows, profitRows, expenseRows] = await Promise.all([
+      ledgerFlowQuery,
+      salesQuery,
+      profitQuery,
+      expenseQuery,
     ]);
 
     const periodKey = (p) => (p == null ? '' : String(p));

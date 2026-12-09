@@ -570,7 +570,7 @@ const PURCHASE_ENTRY_ROW2_SX = {
   gridTemplateColumns: {
     xs: '1fr 1fr',
     sm: 'repeat(3, minmax(0, 1fr))',
-    md: 'minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 0.55fr) minmax(0, 0.65fr) minmax(0, 0.65fr) minmax(0, 0.65fr) minmax(0, 0.6fr) minmax(0, 0.55fr) 44px',
+    md: 'minmax(0, 1.9fr) minmax(0, 1fr) minmax(0, 0.55fr) minmax(0, 0.65fr) minmax(0, 0.65fr) minmax(0, 0.65fr) minmax(0, 0.6fr) minmax(95px, 0.9fr) 44px',
   },
   gap: { xs: 1.5, md: 1.75 },
   alignItems: 'end',
@@ -4854,7 +4854,7 @@ function PurchasesPageContent() {
                             sx: PURCHASE_DROPDOWN_POPPER_SX,
                             modifiers: [{ name: 'flip', enabled: false }],
                           },
-                          paper: { sx: { width: '100%', mt: 0.5 } },
+                          paper: { sx: { width: '100%', minWidth: 380, mt: 0.5 } },
                           listbox: {
                             showCost: showProductCostInDropdown,
                             onToggleCost: () => setShowProductCostInDropdown((prev) => !prev),
@@ -4899,7 +4899,7 @@ function PurchasesPageContent() {
 
                           const storeId = formData.store_id ? parseInt(formData.store_id, 10) : null;
                           const storeStockEntry = storeId
-                            ? option.store_stocks?.find((s) => s.store_id === storeId)
+                            ? option.store_stocks?.find((s) => Number(s.store_id) === storeId)
                             : null;
                           const stockQty = storeStockEntry != null
                             ? parseFloat(storeStockEntry.stock_quantity || 0)
@@ -5499,7 +5499,7 @@ function PurchasesPageContent() {
                               sx: PURCHASE_DROPDOWN_POPPER_SX,
                               modifiers: [{ name: 'flip', enabled: false }],
                             },
-                            paper: { sx: { width: '100%', mt: 0.5 } },
+                            paper: { sx: { width: '100%', minWidth: 380, mt: 0.5 } },
                           }}
                           onHighlightChange={(_, option) => {
                             if (option) bankAccountHighlightRef.current = option;

@@ -404,6 +404,12 @@ function PaymentFormDialog({
               multiline
               rows={3}
               value={form.description}
+              onFocus={() => {
+                if (!descriptionTouched && !initialValues?.description) {
+                  setDescriptionTouched(true);
+                  setField('description', '');
+                }
+              }}
               onChange={(e) => handleDescriptionChange(e.target.value)}
               placeholder="Auto-filled from amounts; you can edit."
               sx={{ bgcolor: '#f8fafc' }}

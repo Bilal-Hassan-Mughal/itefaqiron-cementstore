@@ -1718,6 +1718,10 @@ export async function POST(request) {
             if (i === 0) allocate = parseFloat((perAccount + remainder).toFixed(2));
 
             const cargoOpeningBalance = await resolveOpeningBalance(tx, cargoAcc.cus_id, newPurchase.created_at);
+            const deliveryPartyName = (await tx.customer.findUnique({
+              where: { cus_id },
+              select: { cus_name: true },
+            }))?.cus_name || '';
             const cargoEntry = createLedgerEntry({
               cus_id: cargoAcc.cus_id,
               opening_balance: cargoOpeningBalance,
@@ -1725,7 +1729,7 @@ export async function POST(request) {
               credit_amount: allocate,
               bill_no: newPurchase.pur_id.toString(),
               trnx_type: 'CREDIT',
-              details: `Out Delivery - Purchase #${newPurchase.pur_id}${invoice_number ? ` (Inv: ${invoice_number})` : ''}`,
+              details: `Out Delivery - Purchase #${newPurchase.pur_id}${deliveryPartyName ? ` - ${deliveryPartyName}` : ''}${invoice_number ? ` (Inv: ${invoice_number})` : ''}`,
               payments: 0,
               updated_by: updated_by ? parseInt(updated_by) : null
             });
@@ -1758,6 +1762,10 @@ export async function POST(request) {
           const labourOpeningBalance = priorLabourEntries.length > 0
             ? priorLabourEntries[priorLabourEntries.length - 1].closing_balance
             : await resolveOpeningBalance(tx, labourAccount.cus_id, newPurchase.created_at);
+          const labourPartyName = (await tx.customer.findUnique({
+            where: { cus_id },
+            select: { cus_name: true },
+          }))?.cus_name || '';
 
           const labourEntry = createLedgerEntry({
             cus_id: labourAccount.cus_id,
@@ -1766,7 +1774,7 @@ export async function POST(request) {
             credit_amount: outLabourAmt,
             bill_no: newPurchase.pur_id.toString(),
             trnx_type: 'CREDIT',
-            details: `Out Labour - Purchase #${newPurchase.pur_id}${invoice_number ? ` (Inv: ${invoice_number})` : ''}`,
+            details: `Out Labour - Purchase #${newPurchase.pur_id}${labourPartyName ? ` - ${labourPartyName}` : ''}${invoice_number ? ` (Inv: ${invoice_number})` : ''}`,
             payments: 0,
             updated_by: updated_by ? parseInt(updated_by) : null
           });
@@ -2403,6 +2411,10 @@ export async function PUT(request) {
           let allocatePUT = perAccountPUT;
           if (i === 0) allocatePUT = parseFloat((perAccountPUT + remainderPUT).toFixed(2));
 
+          const deliveryPartyNamePUT = (await tx.customer.findUnique({
+            where: { cus_id },
+            select: { cus_name: true },
+          }))?.cus_name || '';
           ledgerEntries.push(createLedgerEntry({
             cus_id: aid,
             opening_balance: openingForAccount(aid),
@@ -2410,7 +2422,7 @@ export async function PUT(request) {
             credit_amount: allocatePUT,
             bill_no: id.toString(),
             trnx_type: 'CREDIT',
-            details: `Out Delivery - Purchase #${id}${invoice_number ? ` (Inv: ${invoice_number})` : ''}`,
+            details: `Out Delivery - Purchase #${id}${deliveryPartyNamePUT ? ` - ${deliveryPartyNamePUT}` : ''}${invoice_number ? ` (Inv: ${invoice_number})` : ''}`,
             payments: 0,
             updated_by: updated_by ? parseInt(updated_by) : null
           }));
@@ -2418,6 +2430,10 @@ export async function PUT(request) {
       }
 
       if (outLabourAmtPUT > 0 && labourAccountPUT) {
+        const labourPartyNamePUT = (await tx.customer.findUnique({
+          where: { cus_id },
+          select: { cus_name: true },
+        }))?.cus_name || '';
         ledgerEntries.push(createLedgerEntry({
           cus_id: labourAccountPUT.cus_id,
           opening_balance: openingForAccount(labourAccountPUT.cus_id),
@@ -2425,7 +2441,7 @@ export async function PUT(request) {
           credit_amount: outLabourAmtPUT,
           bill_no: id.toString(),
           trnx_type: 'CREDIT',
-          details: `Out Labour - Purchase #${id}${invoice_number ? ` (Inv: ${invoice_number})` : ''}`,
+          details: `Out Labour - Purchase #${id}${labourPartyNamePUT ? ` - ${labourPartyNamePUT}` : ''}${invoice_number ? ` (Inv: ${invoice_number})` : ''}`,
           payments: 0,
           updated_by: updated_by ? parseInt(updated_by) : null
         }));
