@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { initBranchScope } from '@/lib/branch-server';
+import { initBranchScope, resolveUpdatedByUserId } from '@/lib/branch-server';
 import { rejectIfDayClosed } from '@/lib/day-end-guard';
 import { createLedgerEntry } from '@/lib/ledger-helper';
 import { getNextId } from '@/lib/id-helper';
@@ -19,6 +19,7 @@ async function recordCashBankReceipt(tx, {
   paymentMode,
   reference,
   notes,
+  updatedBy = null,
 }) {
   const account = await tx.customer.findUnique({ where: { cus_id: accountId } });
   if (!account) throw new Error('Payment account not found');
@@ -44,6 +45,7 @@ async function recordCashBankReceipt(tx, {
     payments: amt,
     cash_payment: isBank ? 0 : amt,
     bank_payment: isBank ? amt : 0,
+    updated_by: updatedBy,
   });
 
   const l_id = await getNextId('ledger', 'l_id', tx);
@@ -189,10 +191,13 @@ export async function POST(request) {
       const receiptId = idRows?.[0]?.receipt_id;
       if (!receiptId) throw new Error('Failed to create receipt');
 
+      const updatedBy = await resolveUpdatedByUserId(request, body.updated_by);
+
       await recordCashBankReceipt(tx, {
         receiptId,
         empName: emp.emp_name,
         amount: amt,
+        updatedBy,
         accountId: accId,
         paymentMode: payMode,
         reference,

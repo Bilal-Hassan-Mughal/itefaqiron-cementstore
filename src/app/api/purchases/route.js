@@ -7,7 +7,7 @@ import {
   syncAccountBalancesFromEntries,
   syncAccountBalancesFromLatestLedger,
 } from '@/lib/ledger-helper';
-import { initBranchScope } from '@/lib/branch-server';
+import { initBranchScope, resolveUpdatedByUserId } from '@/lib/branch-server';
 import { rejectIfDayClosed } from '@/lib/day-end-guard';
 import { logActivity, AUDIT_ACTIONS, AUDIT_MODULES } from '@/lib/audit-logger';
 import {
@@ -1165,7 +1165,7 @@ export async function POST(request) {
       bank_payment = 0,
       vehicle_no,
       invoice_number,
-      updated_by,
+      updated_by: raw_updated_by,
       cargo_account_id = null,
       cargo_account_ids = null,
       purchase_type = 'new',
@@ -1175,6 +1175,8 @@ export async function POST(request) {
       date = null,
       created_at: body_created_at = null
     } = body;
+
+    const updated_by = await resolveUpdatedByUserId(request, raw_updated_by);
 
     // Ensure bank_account_id is always a proper integer (or null)
     const bankAccountIdInt = bank_account_id ? parseInt(bank_account_id) : null;
@@ -1985,11 +1987,13 @@ export async function PUT(request) {
       payment_type,
       vehicle_no,
       invoice_number,
-      updated_by,
+      updated_by: raw_updated_by_put,
       purchase_details = [],
       date = null,
       created_at: body_created_at = null
     } = body;
+
+    const updated_by = await resolveUpdatedByUserId(request, raw_updated_by_put);
 
     const bankAccountIdInt = bank_account_id ? parseInt(bank_account_id) : null;
     const cashPaymentAmt = parseFloat(cash_payment || 0);

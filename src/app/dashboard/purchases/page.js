@@ -5676,7 +5676,73 @@ function PurchasesPageContent() {
                         />
 
                         <Box sx={{ ...PURCHASE_CHARGE_BOX_SX, mt: 0.5, flex: 1 }}>
-                          <Typography sx={PURCHASE_CHARGE_BOX_TITLE_SX}>Cargo</Typography>
+                          <Box
+                            sx={{
+                              ...PURCHASE_CHARGE_BOX_TITLE_SX,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              flexWrap: 'wrap',
+                              gap: 1,
+                            }}
+                          >
+                            <span>Cargo</span>
+                            {selectedCargoAccounts?.length > 0 && (
+                              <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }}>
+                                {selectedCargoAccounts.map((acc) => {
+                                  const bal = parseFloat(acc.cus_balance || 0);
+                                  const balColor = bal > 0 ? '#15803d' : bal < 0 ? '#dc2626' : '#475569';
+                                  const balBg = bal > 0 ? '#f0fdf4' : bal < 0 ? '#fef2f2' : '#f8fafc';
+                                  const balBd = bal > 0 ? '#bbf7d0' : bal < 0 ? '#fecaca' : '#cbd5e1';
+                                  return (
+                                    <Box
+                                      key={acc.cus_id}
+                                      sx={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 0.75,
+                                        px: 1,
+                                        py: 0.3,
+                                        borderRadius: 1,
+                                        bgcolor: balBg,
+                                        border: `1px solid ${balBd}`,
+                                        fontSize: '0.72rem',
+                                        lineHeight: 1.2,
+                                      }}
+                                    >
+                                      <Box
+                                        component="span"
+                                        sx={{
+                                          px: 0.6,
+                                          py: 0.1,
+                                          borderRadius: 0.75,
+                                          bgcolor: '#fef9c3',
+                                          color: '#713f12',
+                                          border: '1px solid #fde047',
+                                          fontWeight: 700,
+                                        }}
+                                      >
+                                        {acc.cus_name}
+                                      </Box>
+                                      <Box component="span" sx={{ color: '#64748b', fontWeight: 600 }}>
+                                        Prev Bal:
+                                      </Box>
+                                      <Box
+                                        component="span"
+                                        sx={{
+                                          color: balColor,
+                                          fontWeight: 800,
+                                          fontVariantNumeric: 'tabular-nums',
+                                        }}
+                                      >
+                                        Rs. {fmtAmt(bal)}
+                                      </Box>
+                                    </Box>
+                                  );
+                                })}
+                              </Box>
+                            )}
+                          </Box>
                           <Box sx={PURCHASE_CHARGE_BODY_SX}>
                             <Box>
                               <Typography component="label" sx={PURCHASE_FIELD_LABEL_SX}>Cargo Account</Typography>
@@ -5710,15 +5776,50 @@ function PurchasesPageContent() {
                                   )}
                                   renderOption={(props, option) => {
                                     const { key, ...optionProps } = props;
+                                    const bal = parseFloat(option.cus_balance || 0);
+                                    const balColor = bal > 0 ? '#15803d' : bal < 0 ? '#dc2626' : '#475569';
+                                    const balBg = bal > 0 ? '#f0fdf4' : bal < 0 ? '#fef2f2' : '#f8fafc';
+                                    const balBd = bal > 0 ? '#bbf7d0' : bal < 0 ? '#fecaca' : '#e2e8f0';
                                     return (
                                       <Box component="li" key={key} {...optionProps}>
-                                        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', width: '100%' }}>
-                                          <Box sx={{ flex: 1 }}>
-                                            <Typography variant="body2" sx={{ fontWeight: (selectedCargoAccounts || []).some(s => s.cus_id === option.cus_id) ? 'bold' : 'medium' }}>
+                                        <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                                          <Box sx={{ flex: 1, minWidth: 0 }}>
+                                            <Typography
+                                              variant="body2"
+                                              component="span"
+                                              sx={{
+                                                display: 'inline-block',
+                                                px: 1,
+                                                py: 0.2,
+                                                borderRadius: 1,
+                                                bgcolor: '#fef9c3',
+                                                color: '#713f12',
+                                                border: '1px solid #fde047',
+                                                fontWeight: (selectedCargoAccounts || []).some(s => s.cus_id === option.cus_id) ? 800 : 700,
+                                              }}
+                                            >
                                               {option.cus_name}
                                             </Typography>
-                                            <Typography variant="caption" color="text.secondary">
+                                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.3 }}>
                                               {option.cus_phone_no}
+                                            </Typography>
+                                          </Box>
+                                          <Box
+                                            sx={{
+                                              flexShrink: 0,
+                                              textAlign: 'right',
+                                              px: 1,
+                                              py: 0.35,
+                                              borderRadius: 1,
+                                              bgcolor: balBg,
+                                              border: `1px solid ${balBd}`,
+                                            }}
+                                          >
+                                            <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#64748b', lineHeight: 1 }}>
+                                              Prev Bal
+                                            </Typography>
+                                            <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: balColor, fontVariantNumeric: 'tabular-nums', lineHeight: 1.25 }}>
+                                              Rs. {fmtAmt(bal)}
                                             </Typography>
                                           </Box>
                                         </Box>

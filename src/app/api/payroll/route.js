@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { initBranchScope } from '@/lib/branch-server';
+import { initBranchScope, resolveUpdatedByUserId } from '@/lib/branch-server';
 import { createLedgerEntry } from '@/lib/ledger-helper';
 import { getNextId } from '@/lib/id-helper';
 import {
@@ -195,6 +195,7 @@ async function recordPayrollLedgerPayment({
         payments: payment.cashAmt,
         cash_payment: payment.cashAmt,
         bank_payment: 0,
+        updated_by: payment.updatedBy ?? null,
       });
 
       const l_id = await getNextId('ledger', 'l_id', tx);
@@ -226,6 +227,7 @@ async function recordPayrollLedgerPayment({
         payments: payment.bankAmt,
         cash_payment: 0,
         bank_payment: payment.bankAmt,
+        updated_by: payment.updatedBy ?? null,
       });
 
       const l_id = await getNextId('ledger', 'l_id', tx);
@@ -1395,10 +1397,11 @@ export async function POST(request) {
 
       if (currentPayrollId && totalPayable > 0) {
         try {
+          const payrollUpdatedBy = await resolveUpdatedByUserId(request, body?.updated_by);
           const ledgerBillNo = await recordPayrollLedgerPayment({
             payrollId: currentPayrollId,
             empName: emp.emp_name,
-            payment,
+            payment: { ...payment, updatedBy: payrollUpdatedBy },
             paymentReference: payment.payment_reference,
             month: m,
             year: y,

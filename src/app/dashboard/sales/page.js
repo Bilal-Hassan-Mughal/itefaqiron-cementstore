@@ -1487,6 +1487,7 @@ function SalesPageContent() {
     console.log('🧹 Clearing form state');
     setEditingSale(null);
     setLoadedOrderId(null);
+    setCurrentDraftId(null);
     setFormSelectedCustomer(null);
     setFormSelectedProduct(null);
     setFormSelectedStore(null);
@@ -6343,28 +6344,109 @@ function SalesPageContent() {
                     </Typography>
                     <Autocomplete
                       open={saleSearchOpen}
-                      onOpen={() => {
-                        setSaleSearchOpen(true);
-                        loadSaleReturnInvoiceOptions('');
+                      onOpen={(event) => {
+                        if (event?.type === 'mousedown' || event?.type === 'click') {
+                          setSaleSearchOpen(true);
+                          loadSaleReturnInvoiceOptions('');
+                        }
                       }}
                       onClose={() => setSaleSearchOpen(false)}
                       options={saleSearchResults}
+                      filterOptions={(x) => x}
+                      isOptionEqualToValue={(option, value) => option.sale_id === value?.sale_id}
                       getOptionLabel={(option) => {
-                        // Helper to find customer name
                         const cName = option.customer?.cus_name || (customers.find(c => c.cus_id === option.cus_id)?.cus_name) || 'Unknown';
-                        return `#${option.sale_id} - ${cName} - ${option.reference || 'No Ref'} (${parseFloat(option.total_amount).toFixed(0)})`;
+                        return `#${option.sale_id} - ${cName}`;
+                      }}
+                      slotProps={{
+                        popper: {
+                          sx: { ...SALE_DROPDOWN_POPPER_SX, minWidth: 520 },
+                          modifiers: [{ name: 'flip', enabled: false }],
+                        },
+                        paper: {
+                          sx: { width: 520, maxWidth: '92vw', mt: 0.5 },
+                        },
+                      }}
+                      renderOption={(props, option) => {
+                        const { key, ...optionProps } = props;
+                        const cName = option.customer?.cus_name || (customers.find(c => c.cus_id === option.cus_id)?.cus_name) || 'Unknown';
+                        const dateStr = option.created_at
+                          ? new Date(option.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })
+                          : '—';
+                        const amt = parseFloat(option.total_amount || 0);
+                        return (
+                          <li
+                            key={option.sale_id ?? key}
+                            {...optionProps}
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: '76px minmax(150px, 1fr) 82px 104px',
+                              alignItems: 'center',
+                              gap: 8,
+                              padding: '7px 10px',
+                              borderBottom: '1px solid #e2e8f0',
+                              fontSize: 12.5,
+                              ...optionProps.style,
+                            }}
+                          >
+                            <span
+                              style={{
+                                display: 'inline-block',
+                                fontWeight: 800,
+                                color: '#1d4ed8',
+                                background: '#eff6ff',
+                                border: '1px solid #bfdbfe',
+                                borderRadius: 5,
+                                padding: '2px 6px',
+                                textAlign: 'center',
+                                fontVariantNumeric: 'tabular-nums',
+                                fontSize: 12,
+                              }}
+                            >
+                              #{option.sale_id}
+                            </span>
+                            <span style={{ minWidth: 0, overflow: 'hidden' }}>
+                              <span style={{ display: 'block', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={cName}>
+                                {cName}
+                              </span>
+                              {option.reference ? (
+                                <span style={{ display: 'block', fontSize: 11, color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  Ref: {option.reference}
+                                </span>
+                              ) : null}
+                            </span>
+                            <span style={{ color: '#64748b', fontSize: 11.5, textAlign: 'center', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                              {dateStr}
+                            </span>
+                            <span style={{ fontWeight: 800, color: '#15803d', textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                              Rs. {amt.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                            </span>
+                          </li>
+                        );
                       }}
                       value={selectedSaleForReturnMain ?? null}
                       onChange={(event, newValue) => {
+                        setSaleSearchOpen(false);
                         if (newValue) handleLoadSaleForReturnMain(newValue);
                       }}
-                      autoSelect={true}
+                      autoSelect={false}
                       autoHighlight={true}
-                      openOnFocus={true}
+                      openOnFocus={false}
                       selectOnFocus={true}
                       onInputChange={(event, inputValue, reason) => {
                         if (reason === 'reset') return;
-                        handleSaleSearch(inputValue);
+                        if (reason === 'clear') {
+                          setSaleSearchOpen(false);
+                          handleSaleSearch('');
+                          return;
+                        }
+                        const q = (inputValue || '').trim();
+                        if (q.length > 0) {
+                          setSaleSearchOpen(true);
+                          handleSaleSearch(q);
+                        } else {
+                          setSaleSearchOpen(false);
+                        }
                       }}
                       loading={saleInvoiceSearchLoading}
                       renderInput={(params) => (

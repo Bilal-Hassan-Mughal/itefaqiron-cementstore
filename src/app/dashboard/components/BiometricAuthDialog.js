@@ -95,12 +95,43 @@ export default function BiometricAuthDialog({ open, onSuccess, onClose, embedded
   }, [open, showFingerprint, currentUser]);
 
   function addDigit(digit) {
-    if (pin.length < 6) setPin((prev) => prev + digit);
+    if (pin.length < 6) {
+      setPinError('');
+      setPin((prev) => (prev.length < 6 ? prev + digit : prev));
+    }
   }
 
   function backspace() {
     setPin((prev) => prev.slice(0, -1));
   }
+
+  // Allow typing the 6-digit PIN from the physical keyboard when PIN mode is active
+  useEffect(() => {
+    if (!open || authMode !== 'pin' || pinLoading) return;
+
+    const handleKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        setPinError('');
+        setPin((prev) => (prev.length < 6 ? prev + e.key : prev));
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        setPin((prev) => prev.slice(0, -1));
+      } else if (e.key === 'Enter' && pin.length === 6) {
+        e.preventDefault();
+        submitPin();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose?.();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, authMode, pinLoading, pin, onClose]);
 
   async function submitPin() {
     if (pin.length !== 6) {

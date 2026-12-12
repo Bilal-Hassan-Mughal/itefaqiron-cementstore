@@ -15,11 +15,45 @@ import {
   InputAdornment,
   Stack,
   Alert,
-  FormControl,
-  Select,
-  MenuItem,
+  Autocomplete,
   Divider,
 } from '@mui/material';
+import {
+  AccountBalance as AccountBalanceIcon,
+  CheckCircle as CheckCircleIcon,
+} from '@mui/icons-material';
+import { Paper } from '@mui/material';
+
+const BANK_PALETTES = [
+  { bg: 'linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)', soft: '#eff6ff', text: '#1d4ed8' },
+  { bg: 'linear-gradient(135deg, #10b981 0%, #047857 100%)', soft: '#ecfdf5', text: '#047857' },
+  { bg: 'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)', soft: '#f5f3ff', text: '#6d28d9' },
+  { bg: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', soft: '#fffbeb', text: '#b45309' },
+  { bg: 'linear-gradient(135deg, #ec4899 0%, #be185d 100%)', soft: '#fdf2f8', text: '#be185d' },
+  { bg: 'linear-gradient(135deg, #14b8a6 0%, #0f766e 100%)', soft: '#f0fdfa', text: '#0f766e' },
+];
+
+function getBankPalette(name = '') {
+  const n = String(name || '').toLowerCase();
+  if (n.includes('jazz')) return { bg: 'linear-gradient(135deg, #ef4444 0%, #b91c1c 100%)', soft: '#fef2f2', text: '#b91c1c' };
+  if (n.includes('easy')) return { bg: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', soft: '#ecfdf5', text: '#047857' };
+  if (n.includes('mcb')) return { bg: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)', soft: '#f0fdf4', text: '#15803d' };
+  if (n.includes('meezan')) return { bg: 'linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%)', soft: '#f5f3ff', text: '#5b21b6' };
+  if (n.includes('hbl')) return { bg: 'linear-gradient(135deg, #0d9488 0%, #115e59 100%)', soft: '#f0fdfa', text: '#0f766e' };
+  if (n.includes('ubl')) return { bg: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)', soft: '#eff6ff', text: '#1d4ed8' };
+  if (n.includes('faysal')) return { bg: 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)', soft: '#eef2ff', text: '#3730a3' };
+  if (n.includes('flah') || n.includes('falah')) return { bg: 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)', soft: '#fef2f2', text: '#991b1b' };
+  let hash = 0;
+  for (let i = 0; i < n.length; i += 1) hash = (hash * 31 + n.charCodeAt(i)) % BANK_PALETTES.length;
+  return BANK_PALETTES[Math.abs(hash) % BANK_PALETTES.length];
+}
+
+function getCleanBankSubtext(phone) {
+  const raw = String(phone || '').trim();
+  if (!raw || raw.length < 4) return '';
+  if (/^[xX\-_0.]+$/.test(raw) || /^(n\/a|none|null|na)$/i.test(raw)) return '';
+  return raw;
+}
 import { buildFinancePaymentDescription, fmtAmt, numberToUrduWords } from '../payment-form-utils';
 
 const EMPTY_FORM = {
@@ -95,6 +129,12 @@ function PaymentFormDialog({
   );
 
   const urduWords = useMemo(() => numberToUrduWords(totalPreview), [totalPreview]);
+
+  const selectedBankOption = useMemo(
+    () =>
+      bankAccounts.find((account) => String(account.cus_id) === String(form.bank_account)) || null,
+    [bankAccounts, form.bank_account]
+  );
 
   useEffect(() => {
     if (!open || descriptionTouched) return;
@@ -304,25 +344,271 @@ function PaymentFormDialog({
           </Box>
 
           <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-end' }}>
-            <Box sx={{ flex: 1 }}>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
               <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#334155', mb: 0.5 }}>
                 Bank Account
               </Typography>
-              <FormControl fullWidth>
-                <Select
-                  value={form.bank_account}
-                  onChange={(e) => setField('bank_account', e.target.value)}
-                  displayEmpty
-                  sx={{ bgcolor: '#f8fafc' }}
-                >
-                  <MenuItem value="">Select Bank Account</MenuItem>
-                  {bankAccounts.map((account) => (
-                    <MenuItem key={account.cus_id} value={account.cus_id}>
-                      {account.cus_name}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
+              <Autocomplete
+                fullWidth
+                openOnFocus
+                autoHighlight
+                options={bankAccounts}
+                value={selectedBankOption}
+                onChange={(_event, newValue) => {
+                  setField('bank_account', newValue ? newValue.cus_id : '');
+                }}
+                getOptionLabel={(option) => option?.cus_name || ''}
+                isOptionEqualToValue={(option, value) =>
+                  String(option?.cus_id) === String(value?.cus_id)
+                }
+                filterOptions={(options, { inputValue }) => {
+                  const q = (inputValue || '').trim().toLowerCase();
+                  if (!q) return options;
+                  return options.filter(
+                    (o) =>
+                      (o?.cus_name || '').toLowerCase().includes(q) ||
+                      (o?.cus_phone_no || '').toLowerCase().includes(q)
+                  );
+                }}
+                noOptionsText="No matching bank account"
+                PaperComponent={(paperProps) => (
+                  <Paper
+                    {...paperProps}
+                    elevation={0}
+                    sx={{
+                      mt: 0.75,
+                      borderRadius: 2.5,
+                      border: '1px solid #e2e8f0',
+                      boxShadow: '0 20px 40px -12px rgba(15, 23, 42, 0.22), 0 4px 12px rgba(15, 23, 42, 0.08)',
+                      overflow: 'hidden',
+                      bgcolor: '#ffffff',
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        px: 1.75,
+                        py: 1,
+                        bgcolor: '#f8fafc',
+                        borderBottom: '1px solid #e2e8f0',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          fontWeight: 800,
+                          color: '#475569',
+                          letterSpacing: '0.06em',
+                          textTransform: 'uppercase',
+                          fontSize: '0.68rem',
+                        }}
+                      >
+                        Bank Accounts
+                      </Typography>
+                      <Box
+                        sx={{
+                          px: 1,
+                          py: 0.15,
+                          borderRadius: 99,
+                          bgcolor: theme.accountBg,
+                          border: `1px solid ${theme.accountBorder}`,
+                          color: theme.label,
+                          fontSize: '0.68rem',
+                          fontWeight: 800,
+                        }}
+                      >
+                        {bankAccounts.length} available
+                      </Box>
+                    </Box>
+                    {paperProps.children}
+                  </Paper>
+                )}
+                slotProps={{
+                  popper: {
+                    placement: 'bottom-start',
+                    sx: {
+                      minWidth: { xs: 280, sm: 340 },
+                    },
+                  },
+                  listbox: {
+                    sx: {
+                      p: 0.75,
+                      maxHeight: 280,
+                      scrollbarWidth: 'thin',
+                      scrollbarColor: '#cbd5e1 transparent',
+                      '&::-webkit-scrollbar': { width: 6 },
+                      '&::-webkit-scrollbar-track': { background: 'transparent' },
+                      '&::-webkit-scrollbar-thumb': {
+                        backgroundColor: '#cbd5e1',
+                        borderRadius: 99,
+                      },
+                      '&::-webkit-scrollbar-thumb:hover': {
+                        backgroundColor: '#94a3b8',
+                      },
+                    },
+                  },
+                }}
+                renderOption={(props, option, { selected }) => {
+                  const { key, ...optionProps } = props;
+                  const palette = getBankPalette(option?.cus_name);
+                  const cleanSubtext = getCleanBankSubtext(option?.cus_phone_no);
+                  const balance = parseFloat(option?.cus_balance || 0);
+                  const hasBalance = !Number.isNaN(balance);
+                  return (
+                    <Box
+                      component="li"
+                      key={option.cus_id ?? key}
+                      {...optionProps}
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1.5,
+                        px: 1.25,
+                        py: 1,
+                        mb: 0.5,
+                        borderRadius: 2,
+                        border: selected
+                          ? `1px solid ${theme.accountBorder}`
+                          : '1px solid transparent',
+                        bgcolor: selected ? theme.accountBg : 'transparent',
+                        transition: 'all 0.15s ease',
+                        '&:last-of-type': { mb: 0 },
+                        '&.Mui-focused': {
+                          bgcolor: selected ? theme.accountBg : '#f8fafc',
+                          borderColor: selected ? theme.headerBg : '#e2e8f0',
+                        },
+                        '&:hover': {
+                          bgcolor: selected ? theme.accountBg : '#f8fafc',
+                          borderColor: selected ? theme.headerBg : '#e2e8f0',
+                        },
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 2,
+                          background: palette.bg,
+                          color: '#ffffff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                          boxShadow: '0 3px 8px rgba(15, 23, 42, 0.14)',
+                        }}
+                      >
+                        <AccountBalanceIcon sx={{ fontSize: 18 }} />
+                      </Box>
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Typography
+                          variant="body2"
+                          noWrap
+                          sx={{
+                            fontWeight: 700,
+                            color: selected ? theme.name : '#0f172a',
+                            fontSize: '0.88rem',
+                            lineHeight: 1.3,
+                            textTransform: 'capitalize',
+                          }}
+                        >
+                          {option.cus_name}
+                        </Typography>
+                        {cleanSubtext ? (
+                          <Typography
+                            variant="caption"
+                            noWrap
+                            sx={{
+                              color: '#64748b',
+                              display: 'block',
+                              lineHeight: 1.25,
+                              fontSize: '0.72rem',
+                            }}
+                          >
+                            {cleanSubtext}
+                          </Typography>
+                        ) : null}
+                      </Box>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
+                        {hasBalance && (
+                          <Box
+                            sx={{
+                              px: 1,
+                              py: 0.3,
+                              borderRadius: 1.25,
+                              bgcolor:
+                                balance > 0
+                                  ? '#ecfdf5'
+                                  : balance < 0
+                                    ? '#fef2f2'
+                                    : '#f1f5f9',
+                              color:
+                                balance > 0
+                                  ? '#047857'
+                                  : balance < 0
+                                    ? '#dc2626'
+                                    : '#64748b',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              fontVariantNumeric: 'tabular-nums',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            Rs. {fmtAmt(balance)}
+                          </Box>
+                        )}
+                        {selected && (
+                          <CheckCircleIcon sx={{ fontSize: 18, color: theme.headerBg }} />
+                        )}
+                      </Box>
+                    </Box>
+                  );
+                }}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    placeholder="Search & select bank..."
+                    InputProps={{
+                      ...params.InputProps,
+                      startAdornment: (
+                        <>
+                          <InputAdornment position="start" sx={{ mr: 0.25 }}>
+                            <AccountBalanceIcon
+                              sx={{
+                                fontSize: 18,
+                                color: selectedBankOption ? theme.balance : '#94a3b8',
+                              }}
+                            />
+                          </InputAdornment>
+                          {params.InputProps.startAdornment}
+                        </>
+                      ),
+                    }}
+                    sx={{
+                      '& .MuiOutlinedInput-root': {
+                        bgcolor: selectedBankOption ? '#ffffff' : '#f8fafc',
+                        borderRadius: 1.5,
+                        transition: 'background-color 0.15s ease',
+                        '& fieldset': {
+                          borderColor: selectedBankOption ? theme.accountBorder : '#cbd5e1',
+                        },
+                        '&:hover fieldset': {
+                          borderColor: theme.headerBg,
+                        },
+                        '&.Mui-focused fieldset': {
+                          borderColor: theme.headerBg,
+                          borderWidth: 1.5,
+                        },
+                      },
+                      '& .MuiInputBase-input': {
+                        fontWeight: selectedBankOption ? 700 : 500,
+                        color: '#0f172a',
+                      },
+                    }}
+                  />
+                )}
+              />
             </Box>
             <Box sx={{ flex: 1, minHeight: '56px', display: 'flex', alignItems: 'stretch' }}>
               {totalPreview > 0 ? (

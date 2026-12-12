@@ -20,6 +20,8 @@ import {
   Star,
   X,
   UserCircle,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import DashboardLayout from '../../components/dashboard-layout';
@@ -87,6 +89,14 @@ export default function CashReport() {
   const [currentUser, setCurrentUser] = useState(null);
   const listContainerRef = useRef(null);
   const rowRefs = useRef({});
+  const userCarouselRef = useRef(null);
+
+  const scrollUserCarousel = (direction) => {
+    const el = userCarouselRef.current;
+    if (!el) return;
+    const step = Math.max(280, Math.floor(el.clientWidth * 0.75));
+    el.scrollBy({ left: direction === 'left' ? -step : step, behavior: 'smooth' });
+  };
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -418,6 +428,57 @@ export default function CashReport() {
 
   const visibleCashIn = sumEntriesDebit(displayedEntries);
   const visibleCashOut = sumEntriesCredit(displayedEntries);
+
+  // User-wise cash collection summary — respects selected date range & active report filters
+  const userWiseCashSummary = useMemo(() => {
+    const sourceEntries = excludeMemoFromBankCashSummary(filteredEntries);
+    const map = new Map();
+
+    for (const entry of sourceEntries) {
+      const u = entry.updated_by_user;
+      const key = u?.user_id != null ? String(u.user_id) : 'none';
+      const { debit, credit } = getLedgerEntryDisplayAmounts(entry);
+
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          userId: u?.user_id ?? null,
+          full_name: u?.full_name || 'Unassigned / Not Recorded',
+          role: u?.role || null,
+          cashIn: 0,
+          cashOut: 0,
+          netCash: 0,
+          inCount: 0,
+          outCount: 0,
+          entryCount: 0,
+        });
+      }
+
+      const rec = map.get(key);
+      rec.cashIn += debit;
+      rec.cashOut += credit;
+      rec.netCash = rec.cashIn - rec.cashOut;
+      if (debit > 0) rec.inCount += 1;
+      if (credit > 0) rec.outCount += 1;
+      rec.entryCount += 1;
+    }
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (b.cashIn !== a.cashIn) return b.cashIn - a.cashIn;
+      if (b.entryCount !== a.entryCount) return b.entryCount - a.entryCount;
+      return a.full_name.localeCompare(b.full_name, undefined, { sensitivity: 'base' });
+    });
+  }, [filteredEntries]);
+
+  const userWiseTotalCashIn = useMemo(
+    () => userWiseCashSummary.reduce((sum, u) => sum + u.cashIn, 0),
+    [userWiseCashSummary]
+  );
+  const userWiseTotalCashOut = useMemo(
+    () => userWiseCashSummary.reduce((sum, u) => sum + u.cashOut, 0),
+    [userWiseCashSummary]
+  );
+  const userWiseTotalInHand = userWiseTotalCashIn - userWiseTotalCashOut;
   const hasExtraTableFilters = Boolean(searchQuery) || typeFilter !== 'ALL' || onlyHighlighted;
   const footerCashIn =
     postedByFilter !== 'ALL' && !hasExtraTableFilters ? personCashIn : visibleCashIn;
@@ -788,6 +849,235 @@ export default function CashReport() {
                   </p>
                 </div>
               </div>
+
+              {/* User-Wise Cash In Hand Summary */}
+              {userWiseCashSummary.length > 0 && (
+                <div className="rounded-2xl bg-white border border-slate-200/90 shadow-sm overflow-hidden print:border-slate-900 print:rounded-none print:shadow-none print:mb-4">
+                  {/* Section Header */}
+                  <div className="px-4 sm:px-5 py-3.5 bg-gradient-to-r from-slate-900 via-slate-800 to-emerald-950 text-white flex flex-wrap items-center justify-between gap-3 print:bg-slate-100 print:text-slate-900 print:border-b print:border-slate-900">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0 print:hidden">
+                        <UserCircle className="w-5 h-5 text-emerald-300" />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white print:text-slate-900">
+                          User-Wise Cash in Hand Summary
+                        </h2>
+                        <p className="text-[11px] text-slate-300 font-medium print:hidden">
+                          Cash in hand per user after In &amp; Out for the active date &amp; filters (click any user to filter)
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="px-2.5 py-1 rounded-lg bg-white/10 text-slate-100 font-bold border border-white/15 print:bg-slate-200 print:text-slate-800">
+                        {userWiseCashSummary.length} {userWiseCashSummary.length === 1 ? 'User' : 'Users'}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-200 font-bold border border-emerald-400/30 tabular-nums print:bg-emerald-50 print:text-emerald-900">
+                        In: Rs. {formatCurrency(userWiseTotalCashIn)}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-200 font-bold border border-rose-400/30 tabular-nums print:bg-rose-50 print:text-rose-900">
+                        Out: Rs. {formatCurrency(userWiseTotalCashOut)}
+                      </span>
+                      <span className="px-3 py-1 rounded-lg bg-white text-slate-900 font-black tabular-nums shadow-xs">
+                        In Hand: {userWiseTotalInHand >= 0 ? '' : '−'}Rs. {formatCurrency(Math.abs(userWiseTotalInHand))}
+                      </span>
+
+                      {userWiseCashSummary.length > 4 && (
+                        <div className="flex items-center gap-1 ml-1 print:hidden">
+                          <button
+                            type="button"
+                            onClick={() => scrollUserCarousel('left')}
+                            title="Scroll left"
+                            aria-label="Scroll users left"
+                            className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => scrollUserCarousel('right')}
+                            title="Scroll right"
+                            aria-label="Scroll users right"
+                            className="w-7 h-7 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Screen Horizontal Carousel (4 visible on desktop, smooth L/R scroll if > 4) */}
+                  <div className="relative p-3.5 sm:p-4 bg-slate-50/70 print:hidden">
+                    <div
+                      ref={userCarouselRef}
+                      className={`flex gap-3 overflow-x-auto scroll-smooth snap-x snap-mandatory pb-1 ${
+                        userWiseCashSummary.length <= 4 ? 'xl:grid xl:grid-cols-4 xl:overflow-visible' : ''
+                      }`}
+                      style={{ scrollbarWidth: 'thin' }}
+                    >
+                      {userWiseCashSummary.map((u) => {
+                        const isSelected = postedByFilter === u.key;
+                        const roleLabel = formatUserRoleLabel(u.role);
+                        const isPositive = u.netCash >= 0;
+                        const initials = (u.full_name || 'U')
+                          .split(/\s+/)
+                          .filter(Boolean)
+                          .slice(0, 2)
+                          .map((w) => w[0]?.toUpperCase() || '')
+                          .join('');
+
+                        return (
+                          <button
+                            key={u.key}
+                            type="button"
+                            onClick={() => setPostedByFilter(isSelected ? 'ALL' : u.key)}
+                            title={isSelected ? 'Click to show all users' : `Filter cash book by ${u.full_name}`}
+                            className={`snap-start shrink-0 text-left rounded-xl bg-white border transition-all duration-150 cursor-pointer overflow-hidden flex flex-col justify-between ${
+                              userWiseCashSummary.length > 4
+                                ? 'w-[270px] sm:w-[290px] xl:w-[calc(25%-9px)] min-w-[260px]'
+                                : 'w-[270px] sm:w-[290px] xl:w-auto'
+                            } ${
+                              isSelected
+                                ? 'border-emerald-500 ring-2 ring-emerald-200 shadow-md -translate-y-0.5'
+                                : 'border-slate-200/90 hover:border-emerald-300 hover:shadow-md hover:-translate-y-0.5'
+                            }`}
+                          >
+                            {/* Top color bar */}
+                            <div className={`h-1 w-full ${isPositive ? 'bg-gradient-to-r from-emerald-500 to-teal-400' : 'bg-gradient-to-r from-rose-500 to-amber-400'}`} />
+
+                            <div className="p-3.5">
+                              {/* User Header */}
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div
+                                    className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${
+                                      isSelected
+                                        ? 'bg-emerald-600 text-white'
+                                        : isPositive
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-rose-100 text-rose-800'
+                                    }`}
+                                  >
+                                    {initials || 'U'}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-extrabold text-slate-900 truncate leading-tight">
+                                      {u.full_name}
+                                    </p>
+                                    <div className="flex items-center gap-1.5 mt-1">
+                                      {roleLabel ? (
+                                        <span className="inline-block text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-violet-100 text-violet-700">
+                                          {roleLabel}
+                                        </span>
+                                      ) : (
+                                        <span className="inline-block text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">
+                                          No User Linked
+                                        </span>
+                                      )}
+                                      <span className="text-[10px] font-semibold text-slate-400">
+                                        {u.entryCount} txn
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Hero Metric: Cash In Hand */}
+                              <div
+                                className={`mt-3 rounded-lg px-3 py-2.5 border ${
+                                  isPositive
+                                    ? 'bg-emerald-50/70 border-emerald-200/70'
+                                    : 'bg-rose-50/70 border-rose-200/70'
+                                }`}
+                              >
+                                <p
+                                  className={`text-[9.5px] font-extrabold uppercase tracking-widest ${
+                                    isPositive ? 'text-emerald-700' : 'text-rose-700'
+                                  }`}
+                                >
+                                  Cash in Hand
+                                </p>
+                                <p
+                                  className={`text-xl font-black tabular-nums leading-tight mt-0.5 ${
+                                    isPositive ? 'text-emerald-900' : 'text-rose-900'
+                                  }`}
+                                >
+                                  <span
+                                    className={`text-xs font-bold mr-1 ${
+                                      isPositive ? 'text-emerald-600' : 'text-rose-600'
+                                    }`}
+                                  >
+                                    {isPositive ? 'Rs.' : '−Rs.'}
+                                  </span>
+                                  {formatCurrency(Math.abs(u.netCash))}
+                                </p>
+                              </div>
+
+                              {/* Cash In & Cash Out Breakdown */}
+                              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                                <div className="rounded-lg bg-slate-50 border border-slate-200/70 px-2.5 py-1.5">
+                                  <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-emerald-700">
+                                    <span>Cash In</span>
+                                    <span className="text-slate-400 font-semibold">{u.inCount}</span>
+                                  </div>
+                                  <p className="text-xs font-extrabold text-emerald-800 tabular-nums mt-0.5 truncate">
+                                    Rs. {formatCurrency(u.cashIn)}
+                                  </p>
+                                </div>
+                                <div className="rounded-lg bg-slate-50 border border-slate-200/70 px-2.5 py-1.5">
+                                  <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-rose-700">
+                                    <span>Cash Out</span>
+                                    <span className="text-slate-400 font-semibold">{u.outCount}</span>
+                                  </div>
+                                  <p className="text-xs font-extrabold text-rose-800 tabular-nums mt-0.5 truncate">
+                                    Rs. {formatCurrency(u.cashOut)}
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Print Table View */}
+                  <div className="hidden print:block">
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-900 bg-slate-50">
+                          <th className="p-2 text-left font-bold border-r border-slate-300">User</th>
+                          <th className="p-2 text-left font-bold border-r border-slate-300">Role</th>
+                          <th className="p-2 text-center font-bold border-r border-slate-300">Entries</th>
+                          <th className="p-2 text-right font-bold border-r border-slate-300">Cash In</th>
+                          <th className="p-2 text-right font-bold border-r border-slate-300">Cash Out</th>
+                          <th className="p-2 text-right font-bold">Cash in Hand</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {userWiseCashSummary.map((u) => (
+                          <tr key={u.key} className="border-b border-slate-300">
+                            <td className="p-2 font-bold border-r border-slate-300">{u.full_name}</td>
+                            <td className="p-2 border-r border-slate-300">{formatUserRoleLabel(u.role) || '—'}</td>
+                            <td className="p-2 text-center border-r border-slate-300">{u.entryCount}</td>
+                            <td className="p-2 text-right font-bold text-emerald-800 border-r border-slate-300 tabular-nums">
+                              Rs. {formatCurrency(u.cashIn)}
+                            </td>
+                            <td className="p-2 text-right text-rose-700 border-r border-slate-300 tabular-nums">
+                              Rs. {formatCurrency(u.cashOut)}
+                            </td>
+                            <td className="p-2 text-right font-black tabular-nums">
+                              {u.netCash >= 0 ? '' : '−'}Rs. {formatCurrency(Math.abs(u.netCash))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               {/* Print Summary Table */}
               <div className="hidden print:block mb-4 border border-slate-900">

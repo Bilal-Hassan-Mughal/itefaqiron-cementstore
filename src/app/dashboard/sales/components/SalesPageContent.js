@@ -886,6 +886,7 @@ export default function SalesPageContent() {
     console.log('ðŸ§¹ Clearing form state');
     setEditingSale(null);
     setLoadedOrderId(null);
+    setCurrentDraftId(null);
     setFormSelectedCustomer(null);
     setFormSelectedProduct(null);
     setFormSelectedStore(null);

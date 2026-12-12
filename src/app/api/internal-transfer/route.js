@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createLedgerEntry } from '@/lib/ledger-helper';
 import { getNextId } from '@/lib/id-helper';
-import { initBranchScope } from '@/lib/branch-server';
+import { initBranchScope, resolveUpdatedByUserId } from '@/lib/branch-server';
 import { rejectIfDayClosed } from '@/lib/day-end-guard';
 
 export const dynamic = 'force-dynamic';
@@ -301,7 +301,8 @@ export async function POST(request) {
 
   try {
     const body = await request.json();
-    const { source_id, destination_id, amount, date, description, updated_by } = body;
+    const { source_id, destination_id, amount, date, description, updated_by: raw_updated_by } = body;
+    const updated_by = await resolveUpdatedByUserId(request, raw_updated_by);
 
     if (!source_id || !destination_id || !amount) {
       return errorResponse('Source account, destination account, and amount are required');
@@ -347,7 +348,8 @@ export async function PUT(request) {
 
   try {
     const body = await request.json();
-    const { bill_no, source_id, destination_id, amount, date, description, updated_by } = body;
+    const { bill_no, source_id, destination_id, amount, date, description, updated_by: raw_updated_by_put } = body;
+    const updated_by = await resolveUpdatedByUserId(request, raw_updated_by_put);
 
     if (!bill_no || !source_id || !destination_id || !amount) {
       return errorResponse('Transfer reference, source, destination, and amount are required');

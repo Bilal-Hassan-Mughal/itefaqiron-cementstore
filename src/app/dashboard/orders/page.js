@@ -166,6 +166,7 @@ function buildOrderReceiptBill({
     sale_details: productTableData.map((product, index) => ({
       sale_detail_id: index + 1,
       pro_id: product.pro_id,
+      size: product.size || '',
       qnty: product.quantity,
       unit: 'PCS',
       unit_rate: product.rate,
@@ -1723,6 +1724,7 @@ function OrdersPageContent() {
         sale_details: productTableData.map(product => ({
           pro_id: product.pro_id,
           vehicle_no: null,
+          size: product.size ? String(product.size).trim() : null,
           qnty: product.quantity,
           unit: 'PCS', // Default unit
           unit_rate: product.rate,
@@ -4693,11 +4695,17 @@ function OrdersPageContent() {
               {/* Product Table */}
               <Box sx={{ px: 3, py: 2 }}>
                 <TableContainer component={Paper} variant="outlined" sx={{ mb: 2 }}>
+                  {(() => {
+                    const hasItemDesc = (currentBillData.sale_details || []).some((d) => String(d?.size || '').trim().length > 0);
+                    return (
                   <Table size="small">
                     <TableHead>
                       <TableRow sx={{ bgcolor: '#9e9e9e' }}>
                         <TableCell sx={{ fontWeight: 'bold', color: 'white', py: 1, px: 1 }}>S#</TableCell>
                         <TableCell sx={{ fontWeight: 'bold', color: 'white', py: 1, px: 1 }}>Product Name</TableCell>
+                        {hasItemDesc && (
+                          <TableCell sx={{ fontWeight: 'bold', color: 'white', py: 1, px: 1 }}>Description</TableCell>
+                        )}
                         <TableCell sx={{ fontWeight: 'bold', color: 'white', py: 1, px: 1 }} align="right">Qty</TableCell>
                         <TableCell sx={{ fontWeight: 'bold', color: 'white', py: 1, px: 1 }} align="right">Rate</TableCell>
                         <TableCell sx={{ fontWeight: 'bold', color: 'white', py: 1, px: 1 }} align="right">Amount</TableCell>
@@ -4709,6 +4717,9 @@ function OrdersPageContent() {
                           <TableRow key={detail.sale_detail_id || index}>
                             <TableCell sx={{ px: 1 }}>{index + 1}</TableCell>
                             <TableCell sx={{ px: 1 }}>{detail.product?.pro_title || 'N/A'}</TableCell>
+                            {hasItemDesc && (
+                              <TableCell sx={{ px: 1 }}>{detail.size || '—'}</TableCell>
+                            )}
                             <TableCell sx={{ px: 1 }} align="right">{detail.qnty || 0}</TableCell>
                             <TableCell sx={{ px: 1 }} align="right">{fmtAmt(detail.unit_rate)}</TableCell>
                             <TableCell sx={{ px: 1 }} align="right">{fmtAmt(detail.total_amount)}</TableCell>
@@ -4716,13 +4727,15 @@ function OrdersPageContent() {
                         ))
                       ) : (
                         <TableRow>
-                          <TableCell colSpan={5} align="center" sx={{ py: 4 }}>
+                          <TableCell colSpan={hasItemDesc ? 6 : 5} align="center" sx={{ py: 4 }}>
                             No items found
                           </TableCell>
                         </TableRow>
                       )}
                     </TableBody>
                   </Table>
+                    );
+                  })()}
                 </TableContainer>
 
                 {/* Payment Summary */}
@@ -4753,10 +4766,10 @@ function OrdersPageContent() {
                         </TableBody>
                       </Table>
                     </TableContainer>
-                    {currentBillData.notes && (
-                      <Box sx={{ mt: 1 }}>
-                        <Typography variant="body2" sx={{ fontSize: '0.875rem' }}>
-                          <strong>Notes:</strong> {currentBillData.notes}
+                    {(currentBillData.notes || currentBillData.reference) && (
+                      <Box sx={{ mt: 1, p: 0.75, border: '1px solid #999', borderRadius: 0.5, bgcolor: '#fafafa' }}>
+                        <Typography variant="body2" sx={{ fontSize: '0.875rem', color: '#000', whiteSpace: 'pre-wrap' }}>
+                          <strong>Description:</strong> {currentBillData.notes || currentBillData.reference}
                         </Typography>
                       </Box>
                     )}
@@ -4935,11 +4948,17 @@ function OrdersPageContent() {
                 {/* Product Table */}
                 <Box sx={{ px: 1, py: 0.5 }}>
                   <TableContainer component={Paper} variant="outlined" sx={{ mb: 1.5, border: '1px solid #000', boxShadow: 'none' }}>
+                    {(() => {
+                      const hasItemDesc = (currentBillData.sale_details || []).some((d) => String(d?.size || '').trim().length > 0);
+                      return (
                     <Table size="small">
                       <TableHead>
                         <TableRow sx={{ bgcolor: '#808080' }}>
                           <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }}>S#</TableCell>
                           <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }}>Product Name</TableCell>
+                          {hasItemDesc && (
+                            <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }}>Description</TableCell>
+                          )}
                           <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }} align="center">Qty</TableCell>
                           <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }} align="right">Rate</TableCell>
                           <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }} align="right">Amount</TableCell>
@@ -4951,6 +4970,9 @@ function OrdersPageContent() {
                             <TableRow key={detail.sale_detail_id || index}>
                               <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontSize: '0.85rem', border: '1px solid #777' }}>{index + 1}</TableCell>
                               <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontWeight: 'bold', fontSize: '0.85rem', border: '1px solid #777' }}>{detail.product?.pro_title || detail.product?.pro_name || 'N/A'}</TableCell>
+                              {hasItemDesc && (
+                                <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontSize: '0.82rem', border: '1px solid #777' }}>{detail.size || '—'}</TableCell>
+                              )}
                               <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontWeight: 'bold', fontSize: '0.85rem', border: '1px solid #777' }} align="center">{fmtAmt(detail.qnty || 0)}</TableCell>
                               <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontSize: '0.85rem', border: '1px solid #777' }} align="right">{fmtAmt(detail.unit_rate)}</TableCell>
                               <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontWeight: 'bold', fontSize: '0.85rem', border: '1px solid #777' }} align="right">{fmtAmt(detail.total_amount)}</TableCell>
@@ -4958,13 +4980,15 @@ function OrdersPageContent() {
                           ))
                         ) : (
                           <TableRow>
-                            <TableCell colSpan={5} align="center" sx={{ py: 2, color: '#000', fontSize: '0.85rem' }}>
+                            <TableCell colSpan={hasItemDesc ? 6 : 5} align="center" sx={{ py: 2, color: '#000', fontSize: '0.85rem' }}>
                               No items found
                             </TableCell>
                           </TableRow>
                         )}
                       </TableBody>
                     </Table>
+                      );
+                    })()}
                   </TableContainer>
 
                   {/* Payment Summary */}
@@ -4995,10 +5019,10 @@ function OrdersPageContent() {
                           </TableBody>
                         </Table>
                       </TableContainer>
-                      {currentBillData.notes && (
-                        <Box sx={{ mt: 1 }}>
-                          <Typography sx={{ fontSize: '0.85rem', color: '#000' }}>
-                            <strong>Notes:</strong> {currentBillData.notes}
+                      {(currentBillData.notes || currentBillData.reference) && (
+                        <Box sx={{ mt: 1, p: 0.75, border: '1px solid #999', borderRadius: 0.5, bgcolor: '#fafafa' }}>
+                          <Typography sx={{ fontSize: '0.85rem', color: '#000', whiteSpace: 'pre-wrap' }}>
+                            <strong>Description:</strong> {currentBillData.notes || currentBillData.reference}
                           </Typography>
                         </Box>
                       )}
@@ -6729,11 +6753,17 @@ function OrdersPageContent() {
               {/* Product Table */}
               <Box sx={{ px: 1, py: 0.5 }}>
                 <TableContainer component={Paper} variant="outlined" sx={{ mb: 1.5, border: '1px solid #000', boxShadow: 'none' }}>
+                  {(() => {
+                    const hasItemDesc = (selectedBill.sale_details || []).some((d) => String(d?.size || '').trim().length > 0);
+                    return (
                   <Table size="small">
                     <TableHead>
                       <TableRow sx={{ bgcolor: '#808080' }}>
                         <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }}>S#</TableCell>
                         <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }}>Product Name</TableCell>
+                        {hasItemDesc && (
+                          <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }}>Description</TableCell>
+                        )}
                         <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }} align="center">Qty</TableCell>
                         <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }} align="right">Rate</TableCell>
                         <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }} align="right">Amount</TableCell>
@@ -6745,6 +6775,9 @@ function OrdersPageContent() {
                           <TableRow key={detail.sale_detail_id || index}>
                             <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontSize: '0.85rem', border: '1px solid #777' }}>{index + 1}</TableCell>
                             <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontWeight: 'bold', fontSize: '0.85rem', border: '1px solid #777' }}>{detail.product?.pro_title || detail.product?.pro_name || detail.product?.prod_name || 'N/A'}</TableCell>
+                            {hasItemDesc && (
+                              <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontSize: '0.82rem', border: '1px solid #777' }}>{detail.size || '—'}</TableCell>
+                            )}
                             <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontWeight: 'bold', fontSize: '0.85rem', border: '1px solid #777' }} align="center">{fmtAmt(detail.qnty || 0)}</TableCell>
                             <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontSize: '0.85rem', border: '1px solid #777' }} align="right">{fmtAmt(detail.unit_rate)}</TableCell>
                             <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontWeight: 'bold', fontSize: '0.85rem', border: '1px solid #777' }} align="right">{fmtAmt(detail.total_amount)}</TableCell>
@@ -6752,13 +6785,15 @@ function OrdersPageContent() {
                         ))
                       ) : (
                         <TableRow>
-                          <TableCell colSpan={5} align="center" sx={{ py: 2, color: '#000', fontSize: '0.85rem' }}>
+                          <TableCell colSpan={hasItemDesc ? 6 : 5} align="center" sx={{ py: 2, color: '#000', fontSize: '0.85rem' }}>
                             No items found
                           </TableCell>
                         </TableRow>
                       )}
                     </TableBody>
                   </Table>
+                    );
+                  })()}
                 </TableContainer>
 
                 {/* Payment Summary */}
@@ -6796,10 +6831,10 @@ function OrdersPageContent() {
                       </Table>
                     </TableContainer>
 
-                    {selectedBill.notes && (
-                      <Box sx={{ mt: 1 }}>
-                        <Typography sx={{ fontSize: '0.85rem', color: '#000' }}>
-                          <strong>Notes:</strong> {selectedBill.notes}
+                    {(selectedBill.notes || selectedBill.reference) && (
+                      <Box sx={{ mt: 1, p: 0.75, border: '1px solid #999', borderRadius: 0.5, bgcolor: '#fafafa' }}>
+                        <Typography sx={{ fontSize: '0.85rem', color: '#000', whiteSpace: 'pre-wrap' }}>
+                          <strong>Description:</strong> {selectedBill.notes || selectedBill.reference}
                         </Typography>
                       </Box>
                     )}
@@ -7593,6 +7628,11 @@ function OrdersPageContent() {
                     <Typography sx={{ fontSize: '11px', fontWeight: 'bold', color: '#000', wordBreak: 'break-word' }}>
                       {d.product?.pro_title || 'Item'}
                     </Typography>
+                    {d.size && (
+                      <Typography sx={{ fontSize: '10px', color: '#333', wordBreak: 'break-word', mt: 0.15 }}>
+                        {d.size}
+                      </Typography>
+                    )}
                     <Box sx={{ display: 'flex', alignItems: 'center', color: '#000' }}>
                       <Box sx={{ flex: 1 }} />
                       <Typography sx={{ fontSize: '11px', width: '35px', textAlign: 'center', color: '#000' }}>
@@ -7666,6 +7706,14 @@ function OrdersPageContent() {
                 </Typography>
               </Box>
             </Box>
+
+            {(activeBillData.notes || activeBillData.reference) && (
+              <Box sx={{ mt: 0.75, pt: 0.5, borderTop: '1px dashed #000' }}>
+                <Typography sx={{ fontSize: '10.5px', color: '#000', whiteSpace: 'pre-wrap' }}>
+                  <strong>Description:</strong> {activeBillData.notes || activeBillData.reference}
+                </Typography>
+              </Box>
+            )}
 
             {/* Footer */}
             <Box sx={{ textAlign: 'center', borderTop: '1px solid #000', mt: 1, pt: 0.75 }}>
@@ -7774,11 +7822,17 @@ function OrdersPageContent() {
             {/* Product Table */}
             <Box sx={{ px: 1, py: 0.5 }}>
               <TableContainer component={Paper} variant="outlined" sx={{ mb: 1.5, border: '1px solid #000', boxShadow: 'none' }}>
+                {(() => {
+                  const hasItemDesc = (activeBillData.sale_details || []).some((d) => String(d?.size || '').trim().length > 0);
+                  return (
                 <Table size="small">
                   <TableHead>
                     <TableRow sx={{ bgcolor: '#808080' }}>
                       <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }}>S#</TableCell>
                       <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }}>Product Name</TableCell>
+                      {hasItemDesc && (
+                        <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }}>Description</TableCell>
+                      )}
                       <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }} align="center">Qty</TableCell>
                       <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }} align="right">Rate</TableCell>
                       <TableCell sx={{ fontWeight: 'bold', color: '#ffffff', py: 0.75, px: 1, fontSize: '0.85rem', border: '1px solid #777' }} align="right">Amount</TableCell>
@@ -7790,6 +7844,9 @@ function OrdersPageContent() {
                         <TableRow key={detail.sale_detail_id || index}>
                           <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontSize: '0.85rem', border: '1px solid #777' }}>{index + 1}</TableCell>
                           <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontWeight: 'bold', fontSize: '0.85rem', border: '1px solid #777' }}>{detail.product?.pro_title || detail.product?.pro_name || 'N/A'}</TableCell>
+                          {hasItemDesc && (
+                            <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontSize: '0.82rem', border: '1px solid #777' }}>{detail.size || '—'}</TableCell>
+                          )}
                           <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontWeight: 'bold', fontSize: '0.85rem', border: '1px solid #777' }} align="center">{fmtAmt(detail.qnty || 0)}</TableCell>
                           <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontSize: '0.85rem', border: '1px solid #777' }} align="right">{fmtAmt(detail.unit_rate)}</TableCell>
                           <TableCell sx={{ px: 1, py: 0.5, color: '#000', fontWeight: 'bold', fontSize: '0.85rem', border: '1px solid #777' }} align="right">{fmtAmt(detail.total_amount)}</TableCell>
@@ -7797,13 +7854,15 @@ function OrdersPageContent() {
                       ))
                     ) : (
                       <TableRow>
-                        <TableCell colSpan={5} align="center" sx={{ py: 2, color: '#000', fontSize: '0.85rem' }}>
+                        <TableCell colSpan={hasItemDesc ? 6 : 5} align="center" sx={{ py: 2, color: '#000', fontSize: '0.85rem' }}>
                           No items found
                         </TableCell>
                       </TableRow>
                     )}
                   </TableBody>
                 </Table>
+                  );
+                })()}
               </TableContainer>
 
               {/* Payment Summary */}
@@ -7841,10 +7900,10 @@ function OrdersPageContent() {
                       </TableBody>
                     </Table>
                   </TableContainer>
-                  {activeBillData.notes && (
-                    <Box sx={{ mt: 1 }}>
-                      <Typography sx={{ fontSize: '0.85rem', color: '#000' }}>
-                        <strong>Notes:</strong> {activeBillData.notes}
+                  {(activeBillData.notes || activeBillData.reference) && (
+                    <Box sx={{ mt: 1, p: 0.75, border: '1px solid #999', borderRadius: 0.5, bgcolor: '#fafafa' }}>
+                      <Typography sx={{ fontSize: '0.85rem', color: '#000', whiteSpace: 'pre-wrap' }}>
+                        <strong>Description:</strong> {activeBillData.notes || activeBillData.reference}
                       </Typography>
                     </Box>
                   )}

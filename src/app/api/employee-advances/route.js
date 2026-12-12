@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { initBranchScope } from '@/lib/branch-server';
+import { initBranchScope, resolveUpdatedByUserId } from '@/lib/branch-server';
 import { rejectIfDayClosed } from '@/lib/day-end-guard';
 import { createLedgerEntry } from '@/lib/ledger-helper';
 import { getNextId } from '@/lib/id-helper';
@@ -101,6 +101,7 @@ async function recordAdvanceLedgerPayment(tx, {
   paymentMode,
   reference,
   reason,
+  updatedBy = null,
 }) {
   const account = await tx.customer.findUnique({ where: { cus_id: accountId } });
   if (!account) throw new Error('Payment account not found');
@@ -126,6 +127,7 @@ async function recordAdvanceLedgerPayment(tx, {
     payments: amt,
     cash_payment: isBank ? 0 : amt,
     bank_payment: isBank ? amt : 0,
+    updated_by: updatedBy,
   });
 
   const l_id = await getNextId('ledger', 'l_id', tx);
@@ -136,7 +138,7 @@ async function recordAdvanceLedgerPayment(tx, {
   });
 }
 
-async function reverseAdvanceLedger(tx, advanceId, { empName = '' } = {}) {
+async function reverseAdvanceLedger(tx, advanceId, { empName = '', updatedBy = null } = {}) {
   const originalBillNo = advanceLedgerBillNo(advanceId);
   const reverseBillNo = advanceLedgerReversalBillNo(advanceId);
 
@@ -172,6 +174,7 @@ async function reverseAdvanceLedger(tx, advanceId, { empName = '' } = {}) {
       payments: payAmt,
       cash_payment: originalCash > 0 ? originalCash : (isBank ? 0 : payAmt),
       bank_payment: originalBank > 0 ? originalBank : (isBank ? payAmt : 0),
+      updated_by: updatedBy,
     });
 
     const l_id = await getNextId('ledger', 'l_id', tx);
@@ -351,6 +354,8 @@ export async function POST(request) {
       const advanceId = rows?.[0]?.advance_id;
       if (!advanceId) throw new Error('Failed to create advance record');
 
+      const updatedBy = await resolveUpdatedByUserId(request, body.updated_by);
+
       for (const leg of legs) {
         await recordAdvanceLedgerPayment(tx, {
           advanceId,
@@ -360,6 +365,7 @@ export async function POST(request) {
           paymentMode: leg.paymentMode,
           reference: payment_reference || null,
           reason: reason || null,
+          updatedBy,
         });
       }
 
@@ -484,8 +490,10 @@ export async function DELETE(request) {
 
     await ensureEmployeeLedgerSchema(prisma);
 
+    const updatedByDelete = await resolveUpdatedByUserId(request, null);
+
     await prisma.$transaction(async (tx) => {
-      await reverseAdvanceLedger(tx, id, { empName: row.emp_name || '' });
+      await reverseAdvanceLedger(tx, id, { empName: row.emp_name || '', updatedBy: updatedByDelete });
       await recordEmployeeAdvanceReversalCredit(tx, {
         branchId,
         empId: row.emp_id,
