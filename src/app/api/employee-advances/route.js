@@ -425,17 +425,35 @@ export async function PUT(request) {
 
     if (!advance_id) return NextResponse.json({ error: 'Advance ID is required' }, { status: 400 });
 
+    const advId = parseInt(advance_id, 10);
+    const existingRows = await prisma.$queryRawUnsafe(`
+      SELECT ea.* FROM employee_advances ea
+      INNER JOIN employees e ON ea.emp_id = e.emp_id
+      WHERE ea.advance_id = ${advId} AND e.branch_id = ${__branchScope.branchId}
+      LIMIT 1
+    `);
+    const existing = existingRows?.[0];
+    if (!existing) return NextResponse.json({ error: 'Advance not found' }, { status: 404 });
+
+    const amountChanged = amount !== undefined && Math.abs(parseFloat(amount) - parseFloat(existing.amount || 0)) > 0.009;
+    const accountChanged = account_id !== undefined && Number(account_id || 0) !== Number(existing.account_id || 0);
+    const modeChanged = payment_mode !== undefined && String(payment_mode) !== String(existing.payment_mode || '');
+    const statusChanged = status !== undefined && String(status) !== String(existing.status || '');
+
+    if (amountChanged || accountChanged || modeChanged || statusChanged) {
+      return NextResponse.json(
+        { error: 'Cannot edit amount, payment account, mode, or status of a posted advance. Cancel (delete) the pending advance and issue a new one so ledgers stay accurate.' },
+        { status: 400 }
+      );
+    }
+
     if (prisma.employeeAdvance) {
       const updateData = {};
-      if (amount !== undefined) updateData.amount = parseFloat(amount);
       if (advance_date !== undefined) updateData.advance_date = new Date(advance_date);
-      if (payment_mode !== undefined) updateData.payment_mode = payment_mode;
-      if (account_id !== undefined) updateData.account_id = account_id ? parseInt(account_id) : null;
       if (reason !== undefined) updateData.reason = reason;
-      if (status !== undefined) updateData.status = status;
 
       const updated = await prisma.employeeAdvance.update({
-        where: { advance_id: parseInt(advance_id) },
+        where: { advance_id: advId },
         data: updateData,
         include: { employee: true },
       });
@@ -443,20 +461,17 @@ export async function PUT(request) {
     }
 
     let setClause = [];
-    if (amount !== undefined) setClause.push(`amount = ${parseFloat(amount)}`);
     if (advance_date !== undefined) setClause.push(`advance_date = '${advance_date}'`);
-    if (payment_mode !== undefined) setClause.push(`payment_mode = '${payment_mode}'`);
     if (reason !== undefined) setClause.push(`reason = '${String(reason).replace(/'/g, "''")}'`);
-    if (status !== undefined) setClause.push(`status = '${status}'`);
     setClause.push('updated_at = NOW()');
 
     await prisma.$executeRawUnsafe(`
       UPDATE employee_advances
       SET ${setClause.join(', ')}
-      WHERE advance_id = ${parseInt(advance_id, 10)}
+      WHERE advance_id = ${advId}
     `);
 
-    return NextResponse.json({ success: true, advance_id });
+    return NextResponse.json({ success: true, advance_id: advId });
   } catch (error) {
     console.error('Error updating advance salary:', error);
     return NextResponse.json({ error: error.message }, { status: 500 });

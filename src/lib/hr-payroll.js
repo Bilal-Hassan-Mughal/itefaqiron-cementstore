@@ -301,8 +301,10 @@ export function resolveEmployeeReceivableBalance(ledgerClosing, openingBalance) 
  * Pending advances are already on the ledger when synced — do not double-count with max(pending).
  */
 export function resolvePayrollAdvanceDeduction(ledgerClosing, openingBalance, pendingAdvanceSum = 0) {
+  const hasLedger = ledgerClosing != null && ledgerClosing !== '' && !Number.isNaN(parseFloat(ledgerClosing));
   const signed = resolveEmployeeReceivableBalance(ledgerClosing, openingBalance);
   const fromLedger = Math.max(0, signed);
+  if (hasLedger) return fromLedger;
   const pending = Math.max(0, parseFloat(pendingAdvanceSum || 0));
   if (fromLedger > 0.009) return fromLedger;
   return pending;

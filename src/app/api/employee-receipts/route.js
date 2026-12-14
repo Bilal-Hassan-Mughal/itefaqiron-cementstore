@@ -8,6 +8,7 @@ import {
   ensureEmployeeLedgerSchema,
   employeeReceiptBillNo,
   getEmployeeLedgerClosing,
+  recalculateEmployeeLedger,
   recordEmployeeReceiptCredit,
 } from '@/lib/employee-ledger';
 
@@ -216,7 +217,7 @@ export async function POST(request) {
         reference,
       });
 
-      const balanceAfter = await getEmployeeLedgerClosing(tx, empId);
+      const balanceAfter = await recalculateEmployeeLedger(tx, empId);
 
       const acc = await tx.customer.findUnique({
         where: { cus_id: accId },

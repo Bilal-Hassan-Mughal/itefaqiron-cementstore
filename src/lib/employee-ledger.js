@@ -498,7 +498,8 @@ async function syncEmployeePayrollClearanceEntries(db, empId, branchId, empName,
       underpaid = Math.round((totalPayable - amountPaid) * 100) / 100;
     }
   }
-  if (underpaid > 0.009) {
+  if (underpaid > 1) {
+    const payDayForUnderpaid = row.payment_date || snap?.advance_with_salary_date;
     await recordEmployeePayrollUnderpaidCarry(db, {
       branchId,
       empId: emp_id,
@@ -507,6 +508,7 @@ async function syncEmployeePayrollClearanceEntries(db, empId, branchId, empName,
       amount: underpaid,
       month,
       year,
+      paymentDate: employeeLedgerClearanceTimestamp(payDayForUnderpaid, 3),
     });
   }
 
@@ -775,6 +777,7 @@ export async function recordEmployeePayrollUnderpaidCarry(db, {
   amount,
   month,
   year,
+  paymentDate = null,
 }) {
   const amt = parseFloat(amount || 0);
   if (amt <= 0) return;
@@ -791,6 +794,7 @@ export async function recordEmployeePayrollUnderpaidCarry(db, {
     details: `Salary underpaid (carried) ${month}/${year} — ${empName || 'Employee'} · Rs ${amt.toFixed(2)}`,
     debit_amount: 0,
     credit_amount: amt,
+    created_at: paymentDate || new Date(),
   });
 }
 

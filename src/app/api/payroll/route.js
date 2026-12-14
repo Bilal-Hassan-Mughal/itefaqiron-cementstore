@@ -575,7 +575,8 @@ async function resolvePreviousBalance(emp, month, year, prevByEmp) {
 
 function attachBalanceFields(row, { previous_balance, prev_payroll_id, prev_month, prev_year, advanceSplit, monthNet, totalPayableOverride = null, snapshot = null }) {
   const enriched = snapshot ? enrichPayrollWithSnapshot(row, snapshot) : row;
-  const prevBal = snapshot ? parseFloat(snapshot.previous_balance ?? 0) : previous_balance;
+  const prevBalPaid = snapshot ? parseFloat(snapshot.previous_balance ?? 0) : previous_balance;
+  const prevBal = previous_balance;
   const monthNetVal = snapshot ? parseFloat(snapshot.month_net ?? monthNet) : monthNet;
   const advanceDed = parseFloat(
     enriched.advance_deduction ?? enriched.advance_this_month ?? advanceSplit.advance_total ?? 0
@@ -620,7 +621,7 @@ function attachBalanceFields(row, { previous_balance, prev_payroll_id, prev_mont
   return {
     ...enriched,
     previous_balance: prevBal,
-    previous_balance_paid: prevBal,
+    previous_balance_paid: prevBalPaid,
     prev_payroll_id,
     prev_month,
     prev_year,
@@ -867,7 +868,7 @@ export async function GET(request) {
             },
           }, {
             ...(snapshot ? {
-              previous_balance: parseFloat(snapshot.previous_balance ?? 0),
+              previous_balance: prevInfo.previous_balance,
               prev_payroll_id: null,
               prev_month: snapshot.prev_month ?? prevInfo.prev_month,
               prev_year: snapshot.prev_year ?? prevInfo.prev_year,
@@ -993,7 +994,12 @@ export async function GET(request) {
       };
       const snapshot = parseClearanceSnapshot(r.notes);
       if (snapshot) {
-        return enrichPayrollWithSnapshot(base, snapshot);
+        const snapEnriched = enrichPayrollWithSnapshot(base, snapshot);
+        return {
+          ...snapEnriched,
+          previous_balance: r.status === 'PAID' ? 0 : snapEnriched.previous_balance,
+          previous_balance_paid: parseFloat(snapshot.previous_balance ?? 0),
+        };
       }
       return {
         ...base,
@@ -1080,6 +1086,18 @@ export async function POST(request) {
       const emp = await prisma.employee.findFirst({ where: { emp_id: empId, branch_id: branchId } });
       if (!emp) return NextResponse.json({ error: 'Employee not found' }, { status: 404 });
 
+      const existingPaidRows = await prisma.$queryRawUnsafe(`
+        SELECT payroll_id, status FROM payrolls
+        WHERE emp_id = ${empId} AND month = ${m} AND year = ${y} AND status = 'PAID'
+        LIMIT 1
+      `);
+      if (existingPaidRows?.[0]) {
+        return NextResponse.json(
+          { error: `Payroll for ${m}/${y} is already marked PAID (#${existingPaidRows[0].payroll_id}). Undo or delete it first before re-clearing.` },
+          { status: 409 }
+        );
+      }
+
       await ensureEmployeeLedgerSchema(prisma);
       const ledgerClosing = await getEmployeeLedgerClosing(prisma, empId);
       const openingBal = parseFloat(emp.opening_balance ?? 0);
@@ -1114,6 +1132,21 @@ export async function POST(request) {
         advanceDeduction: ledgerReceivable,
         existing: { bonus: bonusAmt, other_deduction: otherDed },
       });
+
+      if (
+        prevBal > 0.009
+        && parseFloat(derived.gross_earned || 0) <= 0.009
+        && parseFloat(derived.net_salary || 0) <= 0.009
+        && prev_month
+        && prev_year
+      ) {
+        return NextResponse.json(
+          {
+            error: `Month ${m}/${y} has Rs. 0 earned salary yet. Please switch to ${prev_month}/${prev_year} to clear the previous month's salary so ${m}/${y} is not prematurely marked PAID.`,
+          },
+          { status: 400 }
+        );
+      }
 
       const attDaysPresent = parseFloat(agg.days_present ?? derived.days_present ?? 0);
       const attLeaves = parseFloat(agg.leaves_taken ?? derived.leaves_taken ?? 0);
@@ -1422,7 +1455,7 @@ export async function POST(request) {
         0,
         Math.round((totalPayable - paidTotalClearance) * 100) / 100
       );
-      if (currentPayrollId && salaryUnderpaid > 0.009) {
+      if (currentPayrollId && salaryUnderpaid > 1) {
         try {
           await ensureEmployeeLedgerSchema(prisma);
           await recordEmployeePayrollUnderpaidCarry(prisma, {
@@ -1433,6 +1466,7 @@ export async function POST(request) {
             amount: salaryUnderpaid,
             month: m,
             year: y,
+            paymentDate: employeeLedgerClearanceTimestamp(payDate, 3),
           });
           clearanceSnapshot.salary_underpaid_carry = salaryUnderpaid;
         } catch (e) {
@@ -1813,14 +1847,25 @@ export async function PUT(request) {
     if (!payroll_id) return NextResponse.json({ error: 'payroll_id required' }, { status: 400 });
 
     const payrollRow = await prisma.$queryRawUnsafe(`
-      SELECT month, year FROM payrolls WHERE payroll_id = ${parseInt(payroll_id, 10)} LIMIT 1
+      SELECT p.month, p.year, p.status FROM payrolls p
+      INNER JOIN employees e ON p.emp_id = e.emp_id
+      WHERE p.payroll_id = ${parseInt(payroll_id, 10)} AND e.branch_id = ${__branchScope.branchId}
+      LIMIT 1
     `);
     const row = payrollRow?.[0];
     if (!row) return NextResponse.json({ error: 'Payroll not found' }, { status: 404 });
 
+    if (String(status || '').toUpperCase() === 'PAID' && String(row.status || '').toUpperCase() !== 'PAID') {
+      return NextResponse.json(
+        { error: 'Cannot mark payroll as PAID directly via PUT. Use the Salary Clearance flow so Cash/Bank and Employee Ledgers stay in sync.' },
+        { status: 400 }
+      );
+    }
+
     const derived = calcPayroll(buildPayrollCalcInput(body, row.month, row.year));
     const notesText = notes ? notes.replace(/'/g, "''") : '';
     const payDate = payment_date ? `'${payment_date}'` : 'NULL';
+    const nextStatus = String(row.status || 'PENDING').toUpperCase() === 'PAID' ? 'PAID' : (status || 'PENDING');
 
     await prisma.$executeRawUnsafe(`
       UPDATE payrolls
@@ -1839,28 +1884,12 @@ export async function PUT(request) {
           bonus = ${derived.bonus},
           other_deduction = ${derived.other_deduction},
           net_salary = ${derived.net_salary},
-          status = '${status || 'PENDING'}',
+          status = '${nextStatus}',
           payment_date = ${payDate},
           notes = '${notesText}',
           updated_at = NOW()
       WHERE payroll_id = ${parseInt(payroll_id, 10)}
     `);
-
-    if (status === 'PAID') {
-      try {
-        const rows = await prisma.$queryRawUnsafe(`SELECT emp_id FROM payrolls WHERE payroll_id = ${parseInt(payroll_id, 10)}`);
-        if (rows && rows.length > 0) {
-          const emp_id = rows[0].emp_id;
-          await prisma.$executeRawUnsafe(`
-            UPDATE employee_advances
-            SET status = 'DEDUCTED', payroll_id = ${parseInt(payroll_id, 10)}, updated_at = NOW()
-            WHERE emp_id = ${emp_id} AND status = 'PENDING'
-          `);
-        }
-      } catch (e) {
-        console.error('Failed to update advance statuses to DEDUCTED:', e);
-      }
-    }
 
     return NextResponse.json({ success: true, payroll_id, ...derived });
   } catch (error) {
@@ -1879,11 +1908,67 @@ export async function DELETE(request) {
     const id = parseInt(searchParams.get('id'), 10);
     if (!id) return NextResponse.json({ error: 'ID required' }, { status: 400 });
 
+    const existingRows = await prisma.$queryRawUnsafe(`
+      SELECT p.*, e.emp_name FROM payrolls p
+      INNER JOIN employees e ON p.emp_id = e.emp_id
+      WHERE p.payroll_id = ${id} AND e.branch_id = ${branchId}
+      LIMIT 1
+    `);
+    const row = existingRows?.[0];
+    if (!row) return NextResponse.json({ error: 'Payroll not found' }, { status: 404 });
+
+    const empIdInt = parseInt(row.emp_id, 10);
+    const snap = parseClearanceSnapshot(row.notes);
+    const deductedIds = Array.isArray(snap?.deducted_advance_ids) ? snap.deducted_advance_ids : [];
+
+    await ensureEmployeeLedgerSchema(prisma);
+
+    if (String(row.status || '').toUpperCase() === 'PAID') {
+      await reversePayrollLedger(id, snap, {
+        empName: row.emp_name || '',
+        month: row.month,
+        year: row.year,
+      });
+
+      const reasonPrefix = CLEARANCE_ADVANCE_REASON_PREFIX.replace(/'/g, "''");
+      const clearanceAdvs = await prisma.$queryRawUnsafe(`
+        SELECT advance_id FROM employee_advances
+        WHERE payroll_id = ${id} AND reason LIKE '${reasonPrefix}%'
+      `);
+      const clrAdvIds = (clearanceAdvs || []).map((a) => parseInt(a.advance_id, 10)).filter(Boolean);
+      if (snap?.clearance_advance_id && !clrAdvIds.includes(parseInt(snap.clearance_advance_id, 10))) {
+        clrAdvIds.push(parseInt(snap.clearance_advance_id, 10));
+      }
+      if (clrAdvIds.length > 0) {
+        const billList = clrAdvIds.map((aid) => `'EMP-ADV-${aid}'`).join(',');
+        await prisma.$executeRawUnsafe(`
+          DELETE FROM employee_ledger WHERE emp_id = ${empIdInt} AND bill_no IN (${billList})
+        `);
+        await prisma.$executeRawUnsafe(`
+          DELETE FROM employee_advances WHERE advance_id IN (${clrAdvIds.join(',')})
+        `);
+      }
+
+      await prisma.$executeRawUnsafe(`
+        UPDATE employee_advances
+        SET status = 'PENDING', payroll_id = NULL, updated_at = NOW()
+        WHERE emp_id = ${empIdInt} AND payroll_id = ${id} AND status = 'DEDUCTED'
+      `);
+
+      await reverseEmployeePayrollLedgerCredits(prisma, empIdInt, {
+        payrollId: id,
+        advanceIds: deductedIds,
+      });
+    }
+
     await prisma.$executeRawUnsafe(`
       DELETE p FROM payrolls p
       INNER JOIN employees e ON p.emp_id = e.emp_id
       WHERE p.payroll_id = ${id} AND e.branch_id = ${branchId}
     `);
+
+    await recalculateEmployeeLedger(prisma, empIdInt);
+
     return NextResponse.json({ success: true });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
