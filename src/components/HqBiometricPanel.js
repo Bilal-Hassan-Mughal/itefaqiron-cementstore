@@ -1,43 +1,34 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Alert,
-  Avatar,
   Box,
   Button,
-  Chip,
   CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
   Grid,
-  IconButton,
-  Paper,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
   Tooltip,
   Typography,
 } from '@mui/material';
+import { Backspace as BackspaceIcon } from '@mui/icons-material';
 import {
-  Backspace as BackspaceIcon,
-  CheckCircle as CheckCircleIcon,
-  Delete as DeleteIcon,
-  Fingerprint as FingerprintIcon,
-  Lock as LockIcon,
-  Refresh as RefreshIcon,
-  VpnKey as VpnKeyIcon,
-} from '@mui/icons-material';
-import { Fingerprint, Shield } from 'lucide-react';
+  CheckCircle2,
+  Fingerprint,
+  KeyRound,
+  Lock,
+  RefreshCw,
+  Search,
+  Shield,
+  Trash2,
+} from 'lucide-react';
 import { branchFetch } from '@/lib/branch-client';
+import { HQ_ROLES } from '@/lib/branch-roles';
+import { HQ_BRAND } from '@/lib/brand-theme';
 
 const FingerprintEnrollmentScanner = dynamic(
   () => import('@/components/FingerprintEnrollmentScanner'),
@@ -45,18 +36,20 @@ const FingerprintEnrollmentScanner = dynamic(
     ssr: false,
     loading: () => (
       <Box sx={{ py: 4, display: 'flex', justifyContent: 'center' }}>
-        <CircularProgress size={28} sx={{ color: '#4338ca' }} />
+        <CircularProgress size={28} sx={{ color: HQ_BRAND.primary }} />
       </Box>
     ),
   }
 );
 
-export default function HqBiometricPanel({ user }) {
+export default function HqBiometricPanel({ user, onCountChange }) {
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [search, setSearch] = useState('');
   const [message, setMessage] = useState({ text: '', severity: 'info' });
 
+  // PIN dialog
   const [pinUserId, setPinUserId] = useState(null);
   const [pinDigits, setPinDigits] = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
@@ -64,36 +57,62 @@ export default function HqBiometricPanel({ user }) {
   const [pinError, setPinError] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
 
+  // Fingerprint dialog
   const [fpUserId, setFpUserId] = useState(null);
   const [fpSamples, setFpSamples] = useState([]);
   const [fpError, setFpError] = useState('');
   const [fpLoading, setFpLoading] = useState(false);
 
-  const fetchAccounts = useCallback(async (silent = false) => {
-    if (!user) return;
-    if (!silent) setRefreshing(true);
-    try {
-      const res = await branchFetch(user, '/api/hq/biometrics');
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load HQ accounts');
-      setAccounts(Array.isArray(data.users) ? data.users : []);
-    } catch (err) {
-      setMessage({ text: err.message || 'Failed to load accounts', severity: 'error' });
-      setAccounts([]);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [user]);
+  const onCountChangeRef = useRef(onCountChange);
+  useEffect(() => {
+    onCountChangeRef.current = onCountChange;
+  }, [onCountChange]);
+
+  const fetchAccounts = useCallback(
+    async (silent = false) => {
+      if (!user) return;
+      if (!silent) setRefreshing(true);
+      try {
+        const res = await branchFetch(user, '/api/hq/biometrics');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to load HQ accounts');
+
+        const hqOnly = (Array.isArray(data.users) ? data.users : []).filter(
+          (u) => (u.branch_id == null || u.branch_id === '') && HQ_ROLES.has(u.role)
+        );
+        setAccounts(hqOnly);
+        onCountChangeRef.current?.(hqOnly.length);
+      } catch (err) {
+        setMessage({ text: err.message || 'Failed to load accounts', severity: 'error' });
+        setAccounts([]);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [user]
+  );
 
   useEffect(() => {
     fetchAccounts(false);
   }, [fetchAccounts]);
 
+  const filteredAccounts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return accounts;
+    return accounts.filter(
+      (u) =>
+        u.full_name?.toLowerCase().includes(q) ||
+        u.email?.toLowerCase().includes(q) ||
+        u.role?.toLowerCase().includes(q)
+    );
+  }, [accounts, search]);
+
   const pinUserObj = accounts.find((u) => u.user_id === pinUserId);
   const fpUserObj = accounts.find((u) => u.user_id === fpUserId);
   const activePin = pinStep === 'enter' ? pinDigits : pinConfirm;
 
+  // --- PIN handlers ---
   function cancelPinSetup() {
     setPinUserId(null);
     setPinDigits('');
@@ -176,6 +195,7 @@ export default function HqBiometricPanel({ user }) {
     }
   }
 
+  // --- Fingerprint handlers ---
   function cancelFingerprintSetup() {
     setFpUserId(null);
     setFpSamples([]);
@@ -251,164 +271,226 @@ export default function HqBiometricPanel({ user }) {
 
   return (
     <>
-      <Paper
-        variant="outlined"
-        sx={{
-          p: 3,
-          borderRadius: 3,
-          borderColor: '#e2e8f0',
-          bgcolor: 'white',
-          boxShadow: '0 2px 12px rgba(15,23,42,0.03)',
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, mb: 2, flexWrap: 'wrap' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <Box
-              sx={{
-                width: 40,
-                height: 40,
-                borderRadius: 2,
-                bgcolor: '#f5f3ff',
-                color: '#6d28d9',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
+      <div className="bg-white rounded-[1.25rem] border border-slate-200/80 shadow-[0_2px_16px_rgba(15,23,42,0.04)] p-5 md:p-6 space-y-5">
+        {/* Top Toolbar: Summary Pills + Search + Refresh */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0f172a] text-white text-xs font-bold shadow-sm">
+              <Shield className="w-3.5 h-3.5 text-indigo-300" />
+              {accounts.length} HQ {accounts.length === 1 ? 'account' : 'accounts'}
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-indigo-50 border border-indigo-200/70 text-indigo-700 text-xs font-bold">
+              <KeyRound className="w-3.5 h-3.5" />
+              {withPin} with PIN
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-50 border border-rose-200/70 text-rose-700 text-xs font-bold">
+              <Fingerprint className="w-3.5 h-3.5" />
+              {withFp} with fingerprint
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search HQ account..."
+                className="w-52 sm:w-60 pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 outline-none text-xs font-medium text-slate-800 placeholder:text-slate-400 transition-all"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => fetchAccounts(false)}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition-colors cursor-pointer disabled:opacity-60"
             >
-              <Fingerprint size={20} />
-            </Box>
-            <Box>
-              <Typography variant="h6" fontWeight={800} sx={{ color: '#0f172a' }}>
-                HQ Biometric & PIN Security
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                Enroll fingerprints and 6-digit PINs for Head Office login
-              </Typography>
-            </Box>
-          </Box>
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<RefreshIcon className={refreshing ? 'spin' : ''} />}
-            onClick={() => fetchAccounts(false)}
-            disabled={refreshing}
-            sx={{ borderRadius: 2 }}
-          >
-            Refresh
-          </Button>
-        </Box>
+              <RefreshCw className={`w-3.5 h-3.5 text-indigo-600 ${refreshing ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+        </div>
 
         {message.text && (
-          <Alert severity={message.severity} sx={{ mb: 2, borderRadius: 2 }} onClose={() => setMessage({ text: '', severity: 'info' })}>
+          <Alert
+            severity={message.severity}
+            sx={{ borderRadius: 2.5 }}
+            onClose={() => setMessage({ text: '', severity: 'info' })}
+          >
             {message.text}
           </Alert>
         )}
 
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 3 }}>
-          <Chip icon={<Shield size={14} />} label={`${accounts.length} HQ account${accounts.length === 1 ? '' : 's'}`} sx={{ fontWeight: 700 }} />
-          <Chip icon={<VpnKeyIcon fontSize="small" />} label={`${withPin} with PIN`} color="primary" variant="outlined" sx={{ fontWeight: 700 }} />
-          <Chip icon={<FingerprintIcon fontSize="small" />} label={`${withFp} with fingerprint`} color="secondary" variant="outlined" sx={{ fontWeight: 700 }} />
-        </Stack>
+        {/* Soft Sky-Blue Hardware Info Callout */}
+        <div className="rounded-xl bg-sky-50/80 border border-sky-200/70 px-4 py-3 flex items-center gap-3">
+          <span className="w-2.5 h-2.5 rounded-full bg-sky-500 ring-4 ring-sky-200/80 shrink-0" />
+          <p className="text-xs text-slate-700 leading-relaxed">
+            Use a <strong className="text-slate-900">DigitalPersona U.are.U 4500</strong> reader on this PC with the{' '}
+            <strong className="text-slate-900">HID Authentication Device Client</strong> running. After enrollment, HQ staff can sign in with{' '}
+            <strong className="text-slate-900">Fingerprint</strong> on the Head Office login tab.
+          </p>
+        </div>
 
-        <Alert severity="info" sx={{ mb: 2.5, borderRadius: 2 }}>
-          Use a <strong>DigitalPersona U.are.U 4500</strong> reader on this PC with the HID Authentication Device Client running.
-          After enrollment, HQ staff can sign in with <strong>Fingerprint</strong> on the Head Office login tab.
-        </Alert>
-
-        <Divider sx={{ mb: 2 }} />
-
-        <TableContainer>
-          <Table>
-            <TableHead sx={{ bgcolor: '#f8fafc' }}>
-              <TableRow>
-                <TableCell sx={{ fontWeight: 800, color: '#64748b' }}>HQ Account</TableCell>
-                <TableCell sx={{ fontWeight: 800, color: '#64748b' }}>Role</TableCell>
-                <TableCell sx={{ fontWeight: 800, color: '#64748b' }}>PIN</TableCell>
-                <TableCell sx={{ fontWeight: 800, color: '#64748b' }}>Fingerprint</TableCell>
-                <TableCell align="right" sx={{ fontWeight: 800, color: '#64748b', pr: 2 }}>Actions</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
+        {/* HQ Accounts Table */}
+        <div className="rounded-2xl border border-slate-200/80 overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[700px]">
+            <thead>
+              <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[10px] font-extrabold uppercase tracking-[0.08em] text-slate-500">
+                <th className="py-3.5 px-4">HQ Account</th>
+                <th className="py-3.5 px-4">Role</th>
+                <th className="py-3.5 px-4">PIN</th>
+                <th className="py-3.5 px-4">Fingerprint</th>
+                <th className="py-3.5 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
               {loading ? (
-                <TableRow>
-                  <TableCell colSpan={5} align="center" sx={{ py: 5 }}>
-                    <CircularProgress size={28} />
-                  </TableCell>
-                </TableRow>
-              ) : accounts.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={5} align="center" sx={{ py: 5, color: '#64748b' }}>
-                    No HQ accounts found.
-                  </TableCell>
-                </TableRow>
+                <tr>
+                  <td colSpan={5} className="py-12 text-center">
+                    <CircularProgress size={28} sx={{ color: HQ_BRAND.primary }} />
+                  </td>
+                </tr>
+              ) : filteredAccounts.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-12 text-center text-sm font-semibold text-slate-500">
+                    {search ? `No Head Office accounts matching "${search}"` : 'No Head Office accounts found.'}
+                  </td>
+                </tr>
               ) : (
-                accounts.map((u) => (
-                  <TableRow key={u.user_id} hover>
-                    <TableCell>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                        <Avatar sx={{ bgcolor: '#4338ca', width: 38, height: 38, fontWeight: 800 }}>
-                          {u.full_name?.charAt(0)?.toUpperCase() || 'H'}
-                        </Avatar>
-                        <Box>
-                          <Typography variant="subtitle2" fontWeight={700}>{u.full_name}</Typography>
-                          <Typography variant="caption" color="text.secondary">{u.email}</Typography>
-                        </Box>
-                      </Box>
-                    </TableCell>
-                    <TableCell>
-                      <Chip size="small" label={u.role?.replace(/_/g, ' ')} sx={{ fontWeight: 700 }} />
-                    </TableCell>
-                    <TableCell>
-                      <Chip
-                        size="small"
-                        icon={u.has_pin ? <CheckCircleIcon /> : <LockIcon />}
-                        label={u.has_pin ? 'Configured' : 'Not set'}
-                        variant="outlined"
-                        color={u.has_pin ? 'success' : 'default'}
-                        sx={{ fontWeight: 700 }}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <Chip
-                        size="small"
-                        icon={u.fingerprint_enrolled ? <FingerprintIcon /> : undefined}
-                        label={u.fingerprint_enrolled ? 'Enrolled' : 'Not enrolled'}
-                        variant="outlined"
-                        color={u.fingerprint_enrolled ? 'secondary' : 'default'}
-                        sx={{ fontWeight: 700 }}
-                      />
-                    </TableCell>
-                    <TableCell align="right">
-                      <Stack direction="row" spacing={0.75} justifyContent="flex-end">
-                        <Button size="small" variant="outlined" startIcon={<VpnKeyIcon />} onClick={() => { setPinUserId(u.user_id); setPinStep('enter'); setPinDigits(''); setPinConfirm(''); setPinError(''); }}>
-                          {u.has_pin ? 'Change PIN' : 'Set PIN'}
-                        </Button>
-                        {u.has_pin && (
-                          <Tooltip title="Remove PIN">
-                            <IconButton size="small" color="error" onClick={() => removePin(u.user_id)}>
-                              <DeleteIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
+                filteredAccounts.map((u) => {
+                  const isSelf = Number(user?.user_id) === Number(u.user_id);
+                  const initial = (u.full_name || u.email || 'H').trim().charAt(0).toUpperCase();
+
+                  return (
+                    <tr
+                      key={u.user_id}
+                      className={`hover:bg-slate-50/70 transition-colors ${
+                        isSelf ? 'bg-indigo-50/25' : 'bg-white'
+                      }`}
+                    >
+                      {/* HQ Account */}
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center gap-3">
+                          <div
+                            className="w-9 h-9 rounded-full flex items-center justify-center text-white text-xs font-extrabold shrink-0 shadow-sm"
+                            style={{ background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)' }}
+                          >
+                            {initial}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-sm font-bold text-slate-900 truncate">{u.full_name}</p>
+                              {isSelf && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-extrabold">
+                                  You
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500 truncate">{u.email}</p>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Role */}
+                      <td className="py-3.5 px-4">
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-extrabold tracking-wide">
+                          {u.role?.replace(/_/g, ' ')}
+                        </span>
+                      </td>
+
+                      {/* PIN */}
+                      <td className="py-3.5 px-4">
+                        {u.has_pin ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-xs font-bold">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Configured
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 text-slate-500 text-xs font-semibold">
+                            <Lock className="w-3 h-3" />
+                            Not set
+                          </span>
                         )}
-                        <Button size="small" variant="outlined" startIcon={<FingerprintIcon />} onClick={() => { setFpUserId(u.user_id); setFpSamples([]); setFpError(''); }}>
-                          {u.fingerprint_enrolled ? 'Re-enroll' : 'Enroll FP'}
-                        </Button>
-                        {u.fingerprint_enrolled && (
-                          <Tooltip title="Remove fingerprint">
-                            <IconButton size="small" color="error" onClick={() => removeFingerprint(u.user_id)}>
-                              <DeleteIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
+                      </td>
+
+                      {/* Fingerprint */}
+                      <td className="py-3.5 px-4">
+                        {u.fingerprint_enrolled ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-bold">
+                            <Fingerprint className="w-3.5 h-3.5" />
+                            Enrolled
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-3 py-1 rounded-full bg-slate-100 text-slate-500 text-xs font-semibold">
+                            Not enrolled
+                          </span>
                         )}
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                ))
+                      </td>
+
+                      {/* Actions (PIN & Fingerprint only) */}
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPinUserId(u.user_id);
+                              setPinStep('enter');
+                              setPinDigits('');
+                              setPinConfirm('');
+                              setPinError('');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-xs font-bold text-indigo-700 transition-colors cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            {u.has_pin ? 'Change PIN' : 'Set PIN'}
+                          </button>
+                          {u.has_pin && (
+                            <Tooltip title="Remove PIN">
+                              <button
+                                type="button"
+                                onClick={() => removePin(u.user_id)}
+                                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </Tooltip>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFpUserId(u.user_id);
+                              setFpSamples([]);
+                              setFpError('');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-violet-200 bg-white hover:bg-violet-50 text-xs font-bold text-violet-700 transition-colors cursor-pointer"
+                          >
+                            <Fingerprint className="w-3.5 h-3.5" />
+                            {u.fingerprint_enrolled ? 'Re-enroll' : 'Enroll FP'}
+                          </button>
+                          {u.fingerprint_enrolled && (
+                            <Tooltip title="Remove fingerprint">
+                              <button
+                                type="button"
+                                onClick={() => removeFingerprint(u.user_id)}
+                                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </Tooltip>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      </Paper>
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       {/* PIN dialog */}
       <Dialog open={!!pinUserId} onClose={cancelPinSetup} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: 4 } }}>

@@ -67,18 +67,18 @@ export default function HqSidebar({ sidebarOpen, setSidebarOpen, collapsed, onTo
   const q = searchQuery.toLowerCase();
   const filteredNav = isSearching
     ? HQ_NAV.flatMap((item) => {
-        const parentMatch =
-          item.label.toLowerCase().includes(q) ||
-          item.description.toLowerCase().includes(q);
-        const childHits = (item.children || []).filter(
-          (child) =>
-            child.label.toLowerCase().includes(q) ||
-            (child.description || '').toLowerCase().includes(q)
-        );
-        if (parentMatch && item.children) return [item, ...item.children];
-        if (parentMatch) return [item];
-        return childHits;
-      })
+      const parentMatch =
+        item.label.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q);
+      const childHits = (item.children || []).filter(
+        (child) =>
+          child.label.toLowerCase().includes(q) ||
+          (child.description || '').toLowerCase().includes(q)
+      );
+      if (parentMatch && item.children) return [item, ...item.children];
+      if (parentMatch) return [item];
+      return childHits;
+    })
     : HQ_NAV;
 
   const handleToggleCollapse = (e) => {

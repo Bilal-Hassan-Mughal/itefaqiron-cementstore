@@ -120,9 +120,8 @@ export default function HqHeader({ setSidebarOpen, user, onLogout }) {
               <button
                 type="button"
                 onClick={() => router.push('/dashboard/hq/branches?create=1')}
-                className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white transition-all shadow-sm ${
-                  isBranchesActive ? 'ring-2 ring-[#f59e0b]/40 ring-offset-1' : 'hover:brightness-105'
-                }`}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white transition-all shadow-sm ${isBranchesActive ? 'ring-2 ring-[#f59e0b]/40 ring-offset-1' : 'hover:brightness-105'
+                  }`}
                 style={{ background: HQ_GRADIENTS.btnPrimary }}
               >
                 <Building2 className="w-4 h-4" />
@@ -131,9 +130,8 @@ export default function HqHeader({ setSidebarOpen, user, onLogout }) {
               <button
                 type="button"
                 onClick={() => router.push('/dashboard/hq/users')}
-                className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border-2 text-sm font-semibold transition-colors ${
-                  isUsersActive ? 'ring-2 ring-[#4338ca]/20 ring-offset-1' : ''
-                }`}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border-2 text-sm font-semibold transition-colors ${isUsersActive ? 'ring-2 ring-[#4338ca]/20 ring-offset-1' : ''
+                  }`}
                 style={{
                   borderColor: HQ_BRAND.primary,
                   color: HQ_BRAND.primaryDark,
@@ -146,9 +144,8 @@ export default function HqHeader({ setSidebarOpen, user, onLogout }) {
               <button
                 type="button"
                 onClick={() => router.push('/dashboard/hq/reports')}
-                className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border-2 text-sm font-semibold transition-colors ${
-                  isReportsActive ? 'ring-2 ring-[#4338ca]/20 ring-offset-1' : ''
-                }`}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border-2 text-sm font-semibold transition-colors ${isReportsActive ? 'ring-2 ring-[#4338ca]/20 ring-offset-1' : ''
+                  }`}
                 style={{
                   borderColor: HQ_BRAND.primary,
                   color: HQ_BRAND.primaryDark,
@@ -161,9 +158,8 @@ export default function HqHeader({ setSidebarOpen, user, onLogout }) {
               <button
                 type="button"
                 onClick={() => router.push('/dashboard/hq/monitoring')}
-                className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border-2 text-sm font-semibold transition-colors ${
-                  isMonitoringActive ? 'ring-2 ring-[#0d9488]/25 ring-offset-1' : ''
-                }`}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border-2 text-sm font-semibold transition-colors ${isMonitoringActive ? 'ring-2 ring-[#0d9488]/25 ring-offset-1' : ''
+                  }`}
                 style={{
                   borderColor: HQ_BRAND.teal,
                   color: HQ_BRAND.tealDark,

@@ -3,7 +3,7 @@
 @font-face {
   font-family: 'Jameel Noori Nastaleeq';
   src: url('https://cdn.jsdelivr.net/gh/zaheer-khasi/urdu-fonts/JameelNooriNastaleeq.woff2') format('woff2'),
-       url('https://cdn.jsdelivr.net/gh/zaheer-khasi/urdu-fonts/JameelNooriNastaleeq.ttf') format('truetype');
+    url('https://cdn.jsdelivr.net/gh/zaheer-khasi/urdu-fonts/JameelNooriNastaleeq.ttf') format('truetype');
   font-weight: normal;
   font-style: normal;
   font-display: swap;
@@ -19,18 +19,22 @@
   font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Urdu Typesetting', serif !important;
   font-weight: 800 !important;
 }
+
 .word-iron {
   font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Urdu Typesetting', serif !important;
   font-weight: 800 !important;
 }
+
 .word-and {
   font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Urdu Typesetting', serif !important;
   font-weight: 800 !important;
 }
+
 .word-cement {
   font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Urdu Typesetting', serif !important;
   font-weight: 800 !important;
 }
+
 .word-store {
   font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Urdu Typesetting', serif !important;
   font-weight: 800 !important;
@@ -186,13 +190,11 @@ body {
   left: 0;
   right: 0;
   height: 56px;
-  background: linear-gradient(
-    180deg,
-    rgba(26, 85, 227, 0.07) 0%,
-    rgba(94, 110, 237, 0.04) 45%,
-    rgba(255, 8, 84, 0.03) 70%,
-    transparent 100%
-  );
+  background: linear-gradient(180deg,
+      rgba(26, 85, 227, 0.07) 0%,
+      rgba(94, 110, 237, 0.04) 45%,
+      rgba(255, 8, 84, 0.03) 70%,
+      transparent 100%);
   pointer-events: none;
   z-index: 0;
 }
@@ -208,20 +210,33 @@ body {
 .sidebar-header-accent-shine {
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.45) 50%,
-    transparent 100%
-  );
+  background: linear-gradient(90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.45) 50%,
+      transparent 100%);
   animation: sidebar-accent-shine 4s ease-in-out infinite;
 }
 
 @keyframes sidebar-accent-shine {
-  0%, 100% { transform: translateX(-120%); opacity: 0; }
-  15% { opacity: 1; }
-  50% { transform: translateX(120%); opacity: 1; }
-  85% { opacity: 0; }
+
+  0%,
+  100% {
+    transform: translateX(-120%);
+    opacity: 0;
+  }
+
+  15% {
+    opacity: 1;
+  }
+
+  50% {
+    transform: translateX(120%);
+    opacity: 1;
+  }
+
+  85% {
+    opacity: 0;
+  }
 }
 
 .sidebar-header-ornament {
@@ -382,6 +397,7 @@ body {
 }
 
 @keyframes sidebar-search-pulse {
+
   0%,
   100% {
     box-shadow: 0 0 0 0 rgba(26, 85, 227, 0.15);
@@ -457,13 +473,11 @@ body {
   left: 0;
   right: 0;
   height: 56px;
-  background: linear-gradient(
-    180deg,
-    rgba(67, 56, 202, 0.07) 0%,
-    rgba(99, 102, 241, 0.04) 45%,
-    rgba(124, 58, 237, 0.03) 70%,
-    transparent 100%
-  );
+  background: linear-gradient(180deg,
+      rgba(67, 56, 202, 0.07) 0%,
+      rgba(99, 102, 241, 0.04) 45%,
+      rgba(124, 58, 237, 0.03) 70%,
+      transparent 100%);
   pointer-events: none;
   z-index: 0;
 }
@@ -500,9 +514,21 @@ body {
   opacity: 0.55;
 }
 
-.hq-sidebar-header-ornament span:nth-child(1) { width: 4px; height: 4px; }
-.hq-sidebar-header-ornament span:nth-child(2) { width: 22px; height: 3px; opacity: 0.75; }
-.hq-sidebar-header-ornament span:nth-child(3) { width: 4px; height: 4px; }
+.hq-sidebar-header-ornament span:nth-child(1) {
+  width: 4px;
+  height: 4px;
+}
+
+.hq-sidebar-header-ornament span:nth-child(2) {
+  width: 22px;
+  height: 3px;
+  opacity: 0.75;
+}
+
+.hq-sidebar-header-ornament span:nth-child(3) {
+  width: 4px;
+  height: 4px;
+}
 
 .hq-sidebar-brand {
   position: relative;
@@ -593,13 +619,25 @@ body {
 }
 
 @keyframes hq-sidebar-search-border {
-  0% { background-position: 0% 50%; }
-  100% { background-position: 300% 50%; }
+  0% {
+    background-position: 0% 50%;
+  }
+
+  100% {
+    background-position: 300% 50%;
+  }
 }
 
 @keyframes hq-sidebar-search-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(67, 56, 202, 0.15); }
-  50% { box-shadow: 0 0 0 4px rgba(67, 56, 202, 0.08); }
+
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(67, 56, 202, 0.15);
+  }
+
+  50% {
+    box-shadow: 0 0 0 4px rgba(67, 56, 202, 0.08);
+  }
 }
 
 .hq-sidebar-search-wrap {
@@ -788,8 +826,10 @@ select:disabled,
 textarea,
 textarea:disabled {
   color: #000000 !important;
-  -webkit-text-fill-color: #000000 !important; /* Force black text in webkit browsers for disabled inputs */
-  opacity: 1 !important; /* Override browser transparency for disabled fields */
+  -webkit-text-fill-color: #000000 !important;
+  /* Force black text in webkit browsers for disabled inputs */
+  opacity: 1 !important;
+  /* Override browser transparency for disabled fields */
   font-weight: bold !important;
 }
 
@@ -825,34 +865,44 @@ input[type="number"]::placeholder,
 .ledger-row-hover {
   transition: background-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out !important;
 }
+
 .ledger-row-hover:hover {
-  background-color: #e0f2fe !important; /* Soft sky blue highlight */
-  box-shadow: inset 4px 0 0 #0284c7 !important; /* Accent bar on left */
+  background-color: #e0f2fe !important;
+  /* Soft sky blue highlight */
+  box-shadow: inset 4px 0 0 #0284c7 !important;
+  /* Accent bar on left */
 }
 
 .ledger-row-hover-credit {
   transition: background-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out !important;
 }
+
 .ledger-row-hover-credit:hover {
-  background-color: #dcfce7 !important; /* Soft green highlight */
-  box-shadow: inset 4px 0 0 #16a34a !important; /* Green accent bar on left */
+  background-color: #dcfce7 !important;
+  /* Soft green highlight */
+  box-shadow: inset 4px 0 0 #16a34a !important;
+  /* Green accent bar on left */
 }
 
 .ledger-row-hover-debit {
   transition: background-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out !important;
 }
+
 .ledger-row-hover-debit:hover {
-  background-color: #fee2e2 !important; /* Soft red highlight */
-  box-shadow: inset 4px 0 0 #dc2626 !important; /* Red accent bar on left */
+  background-color: #fee2e2 !important;
+  /* Soft red highlight */
+  box-shadow: inset 4px 0 0 #dc2626 !important;
+  /* Red accent bar on left */
 }
 
 @media print {
+
   .ledger-row-hover:hover,
   .ledger-row-hover-credit:hover,
   .ledger-row-hover-debit:hover {
     box-shadow: none !important;
   }
-  
+
   /* Force thermal printed bill text to be bold and solid black */
   body.print-thermal,
   body.print-thermal * {
@@ -883,10 +933,12 @@ input[type="number"]::placeholder,
 
 /* Futuristic AI Munshi (dashboard) */
 @keyframes ai-munshi-float-keyframes {
+
   0%,
   100% {
     transform: translateY(0);
   }
+
   50% {
     transform: translateY(-2.5px);
   }
@@ -900,6 +952,7 @@ input[type="number"]::placeholder,
   from {
     transform: rotate(0deg);
   }
+
   to {
     transform: rotate(360deg);
   }
@@ -916,11 +969,13 @@ input[type="number"]::placeholder,
 }
 
 @keyframes ai-munshi-core-pulse-keyframes {
+
   0%,
   100% {
     opacity: 0.82;
     transform: scale(0.96);
   }
+
   50% {
     opacity: 1;
     transform: scale(1.05);
@@ -933,11 +988,13 @@ input[type="number"]::placeholder,
 }
 
 @keyframes ai-munshi-wave-keyframes {
+
   0%,
   100% {
     transform: scaleY(0.55);
     opacity: 0.75;
   }
+
   50% {
     transform: scaleY(1.18);
     opacity: 1;
@@ -964,6 +1021,7 @@ input[type="number"]::placeholder,
     opacity: 0;
     transform: translateY(3px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);

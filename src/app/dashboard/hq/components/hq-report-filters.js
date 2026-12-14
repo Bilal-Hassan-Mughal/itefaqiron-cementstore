@@ -42,13 +42,11 @@ export default function HqReportFilters({
               key={p.id}
               type="button"
               onClick={() => onPeriodChange(p.id)}
-              className={`px-3 h-9 text-[12px] font-semibold ${
-                i > 0 ? 'border-l border-slate-300' : ''
-              } ${
-                period === p.id
+              className={`px-3 h-9 text-[12px] font-semibold ${i > 0 ? 'border-l border-slate-300' : ''
+                } ${period === p.id
                   ? 'bg-[#1e293b] text-white'
                   : 'bg-white text-slate-600 hover:bg-slate-50'
-              }`}
+                }`}
             >
               {p.label}
             </button>

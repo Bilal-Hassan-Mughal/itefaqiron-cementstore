@@ -103,8 +103,9 @@ export function getSessionExpiresAt() {
 
 export function isSessionExpired() {
   if (typeof window === 'undefined') return false;
+  if (!localStorage.getItem('user')) return false;
   const expiresAt = getSessionExpiresAt();
-  if (!expiresAt) return false;
+  if (!expiresAt) return true;
   return Date.now() >= expiresAt;
 }
 

@@ -13,7 +13,7 @@ export function useHqSession() {
   useEffect(() => {
     if (isSessionExpired()) {
       clearSessionStorage();
-      router.replace('/?tab=hq');
+      window.location.replace('/?tab=hq');
       return;
     }
 
@@ -37,7 +37,7 @@ export function useHqSession() {
     const checkExpiry = () => {
       if (isSessionExpired()) {
         clearSessionStorage();
-        router.replace('/?tab=hq');
+        window.location.replace('/?tab=hq');
       }
     };
     const interval = window.setInterval(checkExpiry, 60_000);

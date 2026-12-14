@@ -6,6 +6,7 @@ import { Box, CircularProgress, useTheme, useMediaQuery } from '@mui/material';
 import HqSidebar from './hq-sidebar';
 import HqHeader from './hq-header';
 import { useHqSession } from './use-hq-session';
+import { clearSessionStorage } from '@/lib/branch-client';
 import { HQ_MUI, SIDEBAR_WIDTH } from '@/lib/brand-theme';
 
 const COLLAPSED_WIDTH = SIDEBAR_WIDTH.collapsed;
@@ -40,11 +41,8 @@ export default function HqLayout({ children }) {
   };
 
   const handleLogout = () => {
-    [
-      'user', 'login_mode', 'active_branch_id', 'active_branch_name',
-      'active_branch_code', 'hq_pos_mode', 'isAuthenticated', 'userRole', 'userEmail',
-    ].forEach((k) => localStorage.removeItem(k));
-    router.push('/?tab=hq');
+    clearSessionStorage();
+    window.location.replace('/?tab=hq');
   };
 
   const theme = useTheme();
