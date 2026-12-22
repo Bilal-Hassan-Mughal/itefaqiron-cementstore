@@ -217,13 +217,35 @@ function accountOpeningBalance(account) {
   return parseFloat(account?.cus_balance ?? 0);
 }
 
+/**
+ * Scope ledger queries strictly to a Sale/Order bill so editing or deleting a sale
+ * NEVER touches Purchase, Purchase Return, or Sale Return ledger rows sharing the same bill_no.
+ * NULL-safe for legacy rows where ledger_type or trnx_type may be null.
+ */
+function getSaleLedgerWhere(id) {
+  return {
+    bill_no: String(id),
+    AND: [
+      {
+        OR: [
+          { ledger_type: null },
+          { ledger_type: { notIn: ['Purchase', 'Purchase Return', 'Sale Return', 'Payment', 'Expense', 'Transfer'] } },
+        ],
+      },
+      {
+        OR: [
+          { trnx_type: null },
+          { trnx_type: { notIn: ['PURCHASE', 'PURCHASE_RETURN', 'SALE_RETURN'] } },
+        ],
+      },
+    ],
+  };
+}
+
 /** Prepares a list of ledger entries about to be deleted by re-linking any subsequent entries to preserve the starting opening balance. */
 async function prepareLedgerDeletion(tx, bill_no) {
   const entriesToDelete = await tx.ledger.findMany({
-    where: {
-      bill_no: String(bill_no),
-      ledger_type: { notIn: ['Purchase', 'Purchase Return'] }
-    },
+    where: getSaleLedgerWhere(bill_no),
     orderBy: { l_id: 'asc' }
   });
 
@@ -2543,12 +2565,9 @@ export async function PUT(request) {
       let oldAdvanceBankAccountId = null;
 
       if (!wasSkipLedger) {
-        // 2a. Find all old ledger entries for this sale (never touch Purchase ledger rows)
+        // 2a. Find all old ledger entries for this sale (never touch Purchase / Return ledger rows)
         const oldLedgerEntries = await tx.ledger.findMany({
-          where: {
-            bill_no: String(id),
-            ledger_type: { notIn: ['Purchase', 'Purchase Return'] }
-          }
+          where: getSaleLedgerWhere(id)
         });
         ledgerRemovedOnSaleUpdate = oldLedgerEntries;
         oldLedgerEntries.forEach(entry => affectedCusIds.add(entry.cus_id));
@@ -2620,12 +2639,9 @@ export async function PUT(request) {
           }
         }
 
-        // 2d. Delete all old ledger entries (scoped to non-purchase only)
+        // 2d. Delete all old ledger entries (scoped strictly to this sale)
         await tx.ledger.deleteMany({
-          where: {
-            bill_no: String(id),
-            ledger_type: { notIn: ['Purchase', 'Purchase Return'] }
-          }
+          where: getSaleLedgerWhere(id)
         });
         saleLog(`   🗑️ Deleted ${oldLedgerEntries.length} old ledger entries`);
       }
@@ -3363,9 +3379,9 @@ export async function DELETE(request) {
         await Promise.all(stockRestorePromises);
       }
 
-      // Get all ledger entries associated with this sale/order before deleting them
+      // Get all ledger entries associated with this sale/order before deleting them (never touch Purchase / Return rows)
       const oldLedgerEntries = await tx.ledger.findMany({
-        where: { bill_no: String(id) }
+        where: getSaleLedgerWhere(id)
       });
 
       ledgerRemovedOnSaleDelete = oldLedgerEntries;
@@ -3376,13 +3392,13 @@ export async function DELETE(request) {
       // Call prepareLedgerDeletion to re-link subsequent entries
       await prepareLedgerDeletion(tx, id);
 
-      // Delete ledger entries for this sale
+      // Delete ledger entries for this sale only
       await tx.ledger.deleteMany({
-        where: { bill_no: String(id) }
+        where: getSaleLedgerWhere(id)
       });
 
       const ledgerLeft = await tx.ledger.count({
-        where: { bill_no: String(id) },
+        where: getSaleLedgerWhere(id),
       });
       if (ledgerLeft > 0) {
         throw new Error(`Ledger cleanup incomplete for sale #${id}`);

@@ -438,21 +438,24 @@ function getPurchaseLedgerBillWhere(id) {
   };
 }
 
-/** Helper to build a comprehensive WHERE clause matching all ledger entries associated with a purchase bill. */
+/** Helper to build a comprehensive WHERE clause matching all ledger entries associated with a purchase bill.
+ * Always scoped by bill_no so e.g. Purchase #61 never substring-matches Purchase #612,
+ * and never touches Sale or Sale Return ledger rows.
+ */
 function getPurchaseLedgerWhere(id) {
   const purIdStr = String(id);
+  const purchaseBillNos = [purIdStr, `PUR-${purIdStr}`, `PURCHASE-${purIdStr}`, `INC-${purIdStr}`, `incity-${purIdStr}`];
   return {
     OR: [
       ...getPurchaseLedgerBillWhere(id).OR,
-      { details: { contains: `Purchase #${purIdStr}` } },
-      { details: { contains: `Purchase Update #${purIdStr}` } },
-      { details: { contains: `Purchase Return #${purIdStr}` } },
-      // Lines like "Purchase Update from …" / payments without "#id" in details (still tagged by bill_no when present)
       {
         AND: [
-          { bill_no: purIdStr },
+          { bill_no: { in: purchaseBillNos } },
           {
             OR: [
+              { details: { contains: `Purchase #${purIdStr}` } },
+              { details: { contains: `Purchase Update #${purIdStr}` } },
+              { details: { contains: `Purchase Return #${purIdStr}` } },
               { details: { contains: 'Purchase Update' } },
               { details: { contains: 'Purchase from' } },
               { details: { contains: 'Payment to' } },

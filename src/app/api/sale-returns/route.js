@@ -28,7 +28,23 @@ function returnIdFromLedgerBillNo(billNo) {
 }
 
 function ledgerBillNoWhere(returnId) {
-  return { bill_no: { in: saleReturnBillNoVariants(returnId) } };
+  const id = String(returnId);
+  const prefixed = saleReturnBillNo(returnId);
+  if (id.startsWith('SR-')) {
+    return { bill_no: id };
+  }
+  return {
+    OR: [
+      { bill_no: prefixed },
+      {
+        bill_no: id,
+        OR: [
+          { trnx_type: 'SALE_RETURN' },
+          { details: { contains: 'Sale Return' } },
+        ],
+      },
+    ],
+  };
 }
 
 function saleReturnHttpStatus(error) {
