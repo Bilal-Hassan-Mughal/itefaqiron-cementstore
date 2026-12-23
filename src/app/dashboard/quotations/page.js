@@ -1,13 +1,22 @@
 'use client';
 
-import { useState, useEffect, useMemo, Suspense } from 'react';
+import { useState, useEffect, useMemo, Suspense, forwardRef, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { formatDatePK } from '@/lib/date-helper';
+import { formatDatePK, getCreatedByName } from '@/lib/date-helper';
 import { BRAND, COMPANY } from '@/lib/brand-theme';
 import { openAccountLedgerTab, FINANCE_LEDGER_PATH } from '@/lib/ledger-tabs';
+import {
+  formatCustomerPhoneDisplay,
+  formatWhatsAppPhone,
+  resolveCustomerWhatsAppPhone,
+} from '@/lib/whatsapp-local';
 import DashboardLayout from '../components/dashboard-layout';
 import DateFilterInput from '../components/date-filter-input';
 import SaveProgressBackdrop from '../components/save-progress-backdrop';
+import {
+  SaleProductDropdownListbox,
+  createSaleProductRenderOption,
+} from '../sales/components/SaleDropdownListbox';
 
 // Material-UI imports
 import {
@@ -69,13 +78,117 @@ import {
   Phone as PhoneIcon,
   Close as CloseIcon,
   LocationOn as MapPinIcon,
-  Business as BusinessIcon
+  Business as BusinessIcon,
+  WhatsApp as WhatsAppIcon
 } from '@mui/icons-material';
 
 const fmtAmt = (val) => {
   const n = parseFloat(val || 0);
   if (n % 1 === 0) return n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
   return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+
+const QUOTE_DROPDOWN_LINE = '1px solid #cbd5e1';
+const QUOTE_CUSTOMER_DROPDOWN_GRID = '38px minmax(190px, 1.5fr) 120px minmax(140px, 1.1fr) 105px';
+
+const quoteDropdownRowStyle = (gridTemplateColumns) => ({
+  display: 'grid',
+  gridTemplateColumns,
+  width: '100%',
+  alignItems: 'stretch',
+  borderBottom: QUOTE_DROPDOWN_LINE,
+  boxSizing: 'border-box',
+});
+
+const quoteDropdownCellStyle = {
+  display: 'flex',
+  alignItems: 'center',
+  padding: '6px 8px',
+  borderRight: QUOTE_DROPDOWN_LINE,
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  fontSize: 13,
+};
+
+const quoteDropdownHeaderCell = {
+  ...quoteDropdownCellStyle,
+  fontSize: 11,
+  fontWeight: 800,
+  color: '#1e3a5f',
+  textTransform: 'uppercase',
+  letterSpacing: '0.04em',
+};
+
+const QuoteCustomerDropdownListbox = forwardRef(function QuoteCustomerDropdownListbox(props, ref) {
+  const { children, ownerState, sx, className, style, slots, slotProps, ...other } = props;
+  const headers = ['#', 'Name', 'Phone', 'Address', 'Balance'];
+  return (
+    <ul
+      ref={ref}
+      className={className}
+      style={{
+        listStyle: 'none',
+        margin: 0,
+        padding: 0,
+        maxHeight: 320,
+        overflow: 'auto',
+        border: QUOTE_DROPDOWN_LINE,
+        background: '#fff',
+        ...style,
+      }}
+      {...other}
+    >
+      <li
+        role="presentation"
+        aria-hidden
+        style={{
+          ...quoteDropdownRowStyle(QUOTE_CUSTOMER_DROPDOWN_GRID),
+          position: 'sticky',
+          top: 0,
+          zIndex: 2,
+          pointerEvents: 'none',
+          background: '#d9e2f3',
+        }}
+      >
+        {headers.map((label, i) => (
+          <span
+            key={label}
+            style={{
+              ...quoteDropdownHeaderCell,
+              borderRight: i === headers.length - 1 ? 'none' : QUOTE_DROPDOWN_LINE,
+              justifyContent: label === '#' ? 'center' : label === 'Balance' ? 'flex-end' : 'flex-start',
+              paddingRight: label === 'Balance' ? 10 : 8,
+            }}
+          >
+            {label}
+          </span>
+        ))}
+      </li>
+      {children}
+    </ul>
+  );
+});
+
+const QUOTE_DROPDOWN_POPPER_SX = {
+  zIndex: 1400,
+  '& .MuiPaper-root': {
+    borderRadius: 0,
+    boxShadow: '0 4px 16px rgba(0, 0, 0, 0.18)',
+    overflow: 'hidden',
+  },
+  '& .MuiAutocomplete-option': {
+    padding: '0 !important',
+    minHeight: '32px !important',
+    alignItems: 'stretch',
+  },
+  '& .MuiAutocomplete-option:nth-of-type(even)': {
+    backgroundColor: '#f3f3f3',
+  },
+  '& .MuiAutocomplete-option.Mui-focused, & .MuiAutocomplete-option[aria-selected="true"]': {
+    backgroundColor: '#cde6f7 !important',
+  },
 };
 
 const QUOTE_PAGE_CARD_SX = {
@@ -436,8 +549,33 @@ function QuotationsPageContent() {
     quantity: 1,
     rate: 0,
     amount: 0,
-    stock: 0
+    stock: 0,
+    size: '',
+    unit: 'PCS'
   });
+
+  // Quotation entry date (YYYY-MM-DD)
+  const [quoteEntryDate, setQuoteEntryDate] = useState(() => new Date().toISOString().split('T')[0]);
+
+  // Product dropdown cost toggle (same as Sales page)
+  const [visibleCrates, setVisibleCrates] = useState([]);
+  const [showProductCostInDropdown, setShowProductCostInDropdown] = useState(false);
+  const toggleVisibleCrate = useCallback((proId) => {
+    setVisibleCrates((prev) =>
+      prev.includes(proId) ? prev.filter((id) => id !== proId) : [...prev, proId]
+    );
+  }, []);
+  const renderQuoteProductOption = useMemo(
+    () =>
+      createSaleProductRenderOption({
+        visibleCrates,
+        toggleVisibleCrate,
+        fmtRateQty: fmtAmt,
+        selectedStoreId: formSelectedStore?.storeid ?? null,
+        showAllCost: showProductCostInDropdown,
+      }),
+    [visibleCrates, toggleVisibleCrate, formSelectedStore?.storeid, showProductCostInDropdown]
+  );
 
   // Product table state
   const [productTableData, setProductTableData] = useState([]);
@@ -499,6 +637,7 @@ function QuotationsPageContent() {
   // Current bill data for printing (from create view)
   const [currentBillData, setCurrentBillData] = useState(null);
   const [receiptDialogOpen, setReceiptDialogOpen] = useState(false);
+  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
 
   // Snackbar state
   const [snackbar, setSnackbar] = useState({
@@ -833,18 +972,31 @@ function QuotationsPageContent() {
       const store = stores.find(s => s.storeid == storeId) || (stores.length > 0 ? stores[0] : null);
       if (store) setFormSelectedStore(store);
 
-      const tableData = saleData.sale_details.map((d, index) => ({
-        id: Date.now() + index,
-        pro_id: d.pro_id,
-        pro_title: d.product?.pro_title || d.product?.pro_name || 'Unknown Product',
-        storeid: store?.storeid,
-        store_name: store?.store_name,
-        quantity: parseFloat(d.qnty),
-        rate: parseFloat(d.unit_rate),
-        amount: parseFloat(d.total_amount),
-        stock: 0
-      }));
+      const tableData = saleData.sale_details.map((d, index) => {
+        const rowStore = stores.find(s => s.storeid == (d.store_id || storeId)) || store;
+        return {
+          id: Date.now() + index,
+          sale_detail_id: d.sale_detail_id || null,
+          pro_id: d.pro_id,
+          pro_title: d.product?.pro_title || d.product?.pro_name || 'Unknown Product',
+          storeid: rowStore?.storeid,
+          store_name: rowStore?.store_name,
+          size: d.size || '',
+          unit: d.unit || d.product?.pro_unit || 'PCS',
+          quantity: parseFloat(d.qnty),
+          rate: parseFloat(d.unit_rate),
+          amount: parseFloat(d.total_amount),
+          stock: 0
+        };
+      });
       setProductTableData(tableData);
+
+      if (saleData.created_at) {
+        const dt = new Date(saleData.created_at);
+        if (!isNaN(dt.getTime())) {
+          setQuoteEntryDate(dt.toISOString().split('T')[0]);
+        }
+      }
 
       setPaymentData({
         cash: parseFloat(saleData.cash_payment || 0),
@@ -852,7 +1004,7 @@ function QuotationsPageContent() {
         bankAccountId: saleData.debit_account_id || '',
         totalCashReceived: parseFloat(saleData.payment || 0),
         discount: parseFloat(saleData.discount || 0),
-        labour: 0,
+        labour: parseFloat(saleData.labour_charges || 0),
         deliveryCharges: parseFloat(saleData.shipping_amount || 0),
         notes: saleData.reference || ''
       });
@@ -887,6 +1039,8 @@ function QuotationsPageContent() {
         quantity: 1,
         rate: parseFloat(selectedProduct.pro_baser_price) || 0,
         stock: 0,
+        size: '',
+        unit: selectedProduct.pro_unit || 'PCS',
         amount: parseFloat(selectedProduct.pro_baser_price) || 0
       }));
 
@@ -898,7 +1052,9 @@ function QuotationsPageContent() {
         quantity: 1,
         rate: 0,
         amount: 0,
-        stock: 0
+        stock: 0,
+        size: '',
+        unit: 'PCS'
       });
     }
   };
@@ -1004,6 +1160,8 @@ function QuotationsPageContent() {
         pro_title: formSelectedProduct.pro_title,
         storeid: formSelectedStore.storeid,
         store_name: formSelectedStore.store_name,
+        size: productFormData.size || '',
+        unit: productFormData.unit || formSelectedProduct.pro_unit || 'PCS',
         quantity: productFormData.quantity,
         rate: productFormData.rate,
         amount: productFormData.amount,
@@ -1019,8 +1177,25 @@ function QuotationsPageContent() {
       quantity: 1,
       rate: 0,
       amount: 0,
-      stock: 0
+      stock: 0,
+      size: '',
+      unit: 'PCS'
     });
+  };
+
+  const handleUpdateTableRow = (rowId, field, value) => {
+    setProductTableData(prev => prev.map(item => {
+      if (item.id !== rowId) return item;
+      const updated = { ...item, [field]: value };
+      if (field === 'quantity' || field === 'rate') {
+        const q = parseFloat(field === 'quantity' ? value : item.quantity) || 0;
+        const r = parseFloat(field === 'rate' ? value : item.rate) || 0;
+        updated.quantity = field === 'quantity' ? value : item.quantity;
+        updated.rate = field === 'rate' ? value : item.rate;
+        updated.amount = q * r;
+      }
+      return updated;
+    }));
   };
 
   const handleRemoveProductFromTable = (productId) => {
@@ -1131,6 +1306,14 @@ function QuotationsPageContent() {
         ? bankAccounts.find(acc => acc.cus_id === paymentData.bankAccountId)
         : null;
 
+      let currentUserId = 1;
+      try {
+        const u = JSON.parse(localStorage.getItem('user') || 'null');
+        if (u?.user_id) currentUserId = u.user_id;
+      } catch {}
+
+      const labourChargesValue = parseFloat(paymentData.labour) || 0;
+
       const saleData = {
         cus_id: formSelectedCustomer.cus_id,
         store_id: formSelectedStore.storeid,
@@ -1140,22 +1323,28 @@ function QuotationsPageContent() {
         payment_type: splitPayments.length > 0 ? splitPayments[0].payment_type : 'CASH',
         cash_payment: cashAmount,
         bank_payment: bankAmount,
+        previous_balance: parseFloat(formSelectedCustomer?.cus_balance || 0),
         bank_title: selectedBankAccount?.cus_name || null,
         debit_account_id: paymentData.bankAccountId || null,
         credit_account_id: null,
         loader_id: null,
+        labour_charges: labourChargesValue,
         shipping_amount: totalShippingAmount,
         bill_type: 'QUOTATION',
         reference: paymentData.notes || null,
+        created_at: quoteEntryDate ? new Date(`${quoteEntryDate}T12:00:00`).toISOString() : undefined,
         sale_details: productTableData.map(product => ({
+          ...(product.sale_detail_id ? { sale_detail_id: product.sale_detail_id } : {}),
           pro_id: product.pro_id,
           vehicle_no: null,
-          qnty: product.quantity,
-          unit: 'PCS',
-          unit_rate: product.rate,
-          total_amount: product.amount,
+          size: product.size || null,
+          qnty: parseFloat(product.quantity) || 0,
+          unit: product.unit || 'PCS',
+          unit_rate: parseFloat(product.rate) || 0,
+          total_amount: parseFloat(product.amount) || 0,
           discount: 0,
-          cus_id: formSelectedCustomer.cus_id
+          cus_id: formSelectedCustomer.cus_id,
+          store_id: product.storeid || formSelectedStore.storeid,
         })),
         transport_details: transportOptions.map(transport => ({
           account_id: transport.accountId,
@@ -1163,7 +1352,7 @@ function QuotationsPageContent() {
           description: transport.description || 'Transport charges'
         })),
         split_payments: splitPayments,
-        updated_by: 1
+        updated_by: currentUserId
       };
 
       beginSaving(editSaleId ? 'Updating quotation...' : 'Saving quotation...');
@@ -1222,6 +1411,7 @@ function QuotationsPageContent() {
         setFormSelectedProduct(null);
         setFormSelectedStore(null);
         setProductTableData([]);
+        setQuoteEntryDate(new Date().toISOString().split('T')[0]);
         setPaymentData({
           cash: 0,
           bank: 0,
@@ -1251,7 +1441,7 @@ function QuotationsPageContent() {
 
     try {
       setListLoading(true);
-      const response = await fetch(`/api/sales?id=${saleId}`, {
+      const response = await fetch(`/api/sales?id=${saleId}&bill_type=QUOTATION`, {
         method: 'DELETE',
       });
 
@@ -1341,6 +1531,69 @@ function QuotationsPageContent() {
     const full = await loadQuotationDetails(sale);
     setCurrentBillData(full);
     setTimeout(() => handlePrintBill(mode, full), 300);
+  };
+
+  const resolveBillWhatsAppPhone = useCallback((bill, customPhone) => {
+    if (customPhone) {
+      return formatWhatsAppPhone(customPhone) || resolveCustomerWhatsAppPhone({ cus_phone_no: customPhone });
+    }
+    let phone = resolveCustomerWhatsAppPhone(bill?.customer);
+    if (phone) return phone;
+    const cusId = bill?.cus_id ?? bill?.customer?.cus_id;
+    if (cusId && customers?.length) {
+      const row = customers.find((c) => Number(c.cus_id) === Number(cusId));
+      phone = resolveCustomerWhatsAppPhone(row);
+      if (phone) return phone;
+    }
+    return null;
+  }, [customers]);
+
+  const handleShareWhatsApp = async (sale, customPhone) => {
+    try {
+      setIsSendingWhatsApp(true);
+      const bill = sale?.sale_details?.length ? sale : await loadQuotationDetails(sale);
+      if (!bill) {
+        showSnackbar('No quotation data to share', 'error');
+        return;
+      }
+
+      // Ensure the receipt preview is rendered so html2canvas can capture it cleanly
+      if (!receiptDialogOpen || currentBillData?.sale_id !== bill.sale_id) {
+        setCurrentBillData(bill);
+        setReceiptDialogOpen(true);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+
+      const { shareViaWhatsAppDesktop, whatsAppSuccessMessage } = await import('@/lib/whatsapp-local');
+      let phone = resolveBillWhatsAppPhone(bill, customPhone);
+      if (!phone) {
+        const displayPhone = formatCustomerPhoneDisplay(bill?.customer);
+        const manual = window.prompt(
+          'Customer phone is missing or invalid.\nEnter WhatsApp number (e.g. 0300-7560306):',
+          displayPhone !== 'N/A' ? displayPhone : ''
+        );
+        if (!manual?.trim()) {
+          showSnackbar('WhatsApp cancelled — phone number required', 'info');
+          return;
+        }
+        phone = formatWhatsAppPhone(manual) || resolveCustomerWhatsAppPhone({ cus_phone_no: manual });
+        if (!phone) {
+          showSnackbar('Invalid phone number. Use format 03XX-XXXXXXX', 'error');
+          return;
+        }
+      }
+
+      const { opened } = await shareViaWhatsAppDesktop({
+        elementId: 'quotation-receipt-preview',
+        phone,
+      });
+      showSnackbar(`✅ ${whatsAppSuccessMessage(opened)}`, 'success');
+    } catch (err) {
+      console.error('WhatsApp share error:', err);
+      showSnackbar(`❌ WhatsApp error: ${err.message}`, 'error');
+    } finally {
+      setIsSendingWhatsApp(false);
+    }
   };
 
   const clearFilters = () => {
@@ -1579,7 +1832,19 @@ function QuotationsPageContent() {
                         return true;
                       })}
                       getOptionLabel={(option) => option.cus_name || ''}
-                      ListboxProps={{ sx: { maxHeight: 180 } }}
+                      slots={{ listbox: QuoteCustomerDropdownListbox }}
+                      slotProps={{
+                        popper: {
+                          sx: {
+                            ...QUOTE_DROPDOWN_POPPER_SX,
+                            minWidth: 740,
+                          },
+                          modifiers: [{ name: 'flip', enabled: false }],
+                        },
+                        paper: {
+                          sx: { width: 740, maxWidth: '92vw', mt: 0.5 },
+                        },
+                      }}
                       filterOptions={(options, { inputValue }) => {
                         const q = inputValue.toLowerCase().trim();
                         if (!q) return options;
@@ -1599,17 +1864,47 @@ function QuotationsPageContent() {
                       autoHighlight={true}
                       openOnFocus={true}
                       selectOnFocus={true}
-                      renderOption={(props, option) => {
-                        const { key, ...optionProps } = props;
+                      renderOption={(props, option, { index }) => {
+                        const { key, ownerState, ...optionProps } = props;
                         return (
-                          <Box component="li" key={option.cus_id} {...optionProps}>
-                            <Box sx={{ display: 'flex', flexDirection: 'column', py: 0.5 }}>
-                              <Typography variant="body1" sx={{ fontWeight: 'bold', fontSize: '1rem' }}>{option.cus_name}</Typography>
-                              <Typography variant="body2" sx={{ fontSize: '0.8rem' }} color="text.secondary">
-                                {[option.cus_phone_no, option.cus_address, option.city?.city_name, option.cus_reference].filter(Boolean).join(' • ')}
-                              </Typography>
-                            </Box>
-                          </Box>
+                          <li key={option.cus_id ?? key} {...optionProps} style={{ ...quoteDropdownRowStyle(QUOTE_CUSTOMER_DROPDOWN_GRID), ...optionProps.style }}>
+                            <span style={{ ...quoteDropdownCellStyle, justifyContent: 'center', color: '#64748b', fontSize: 12, fontWeight: 700 }}>
+                              {index + 1}
+                            </span>
+                            <span
+                              title={option.cus_name || ''}
+                              style={{
+                                ...quoteDropdownCellStyle,
+                                fontWeight: 700,
+                                color: '#111827',
+                                whiteSpace: 'normal',
+                                overflow: 'visible',
+                                textOverflow: 'unset',
+                                lineHeight: 1.25,
+                              }}
+                            >
+                              {option.cus_name || ''}
+                            </span>
+                            <span title={option.cus_phone_no || ''} style={{ ...quoteDropdownCellStyle, fontVariantNumeric: 'tabular-nums' }}>
+                              {option.cus_phone_no || ''}
+                            </span>
+                            <span title={option.cus_address || option.city?.city_name || ''} style={quoteDropdownCellStyle}>
+                              {option.cus_address || option.city?.city_name || ''}
+                            </span>
+                            <span
+                              style={{
+                                ...quoteDropdownCellStyle,
+                                borderRight: 'none',
+                                justifyContent: 'flex-end',
+                                paddingRight: 10,
+                                fontWeight: 700,
+                                fontVariantNumeric: 'tabular-nums',
+                                color: parseFloat(option.cus_balance || 0) > 0 ? '#dc2626' : '#16a34a',
+                              }}
+                            >
+                              {fmtAmt(option.cus_balance || 0)}
+                            </span>
+                          </li>
                         );
                       }}
                       renderInput={(params) => (
@@ -1656,7 +1951,8 @@ function QuotationsPageContent() {
                       fullWidth
                       type="date"
                       size="small"
-                      defaultValue={new Date().toISOString().split('T')[0]}
+                      value={quoteEntryDate}
+                      onChange={(e) => setQuoteEntryDate(e.target.value)}
                       onFocus={(e) => e.target.select()}
                       sx={{ bgcolor: 'white' }}
                     />
@@ -1683,7 +1979,7 @@ function QuotationsPageContent() {
               <Box
                 sx={{
                   display: 'grid',
-                  gridTemplateColumns: 'minmax(200px, 2.5fr) minmax(110px, 1.1fr) 72px 96px 96px 72px 44px',
+                  gridTemplateColumns: 'minmax(180px, 2.3fr) minmax(110px, 1.1fr) 84px 72px 96px 96px 72px 44px',
                   gap: 1.5,
                   alignItems: 'end',
                   mb: 2,
@@ -1705,23 +2001,33 @@ function QuotationsPageContent() {
                     fullWidth
                     options={products || []}
                     getOptionLabel={(option) => option.pro_title || ''}
-                    ListboxProps={{ sx: { maxHeight: 180 } }}
+                    getOptionKey={(option) => option.pro_id}
+                    slots={{ listbox: SaleProductDropdownListbox }}
+                    slotProps={{
+                      popper: {
+                        sx: {
+                          ...QUOTE_DROPDOWN_POPPER_SX,
+                          width: '100%',
+                        },
+                        modifiers: [{ name: 'flip', enabled: false }],
+                      },
+                      paper: {
+                        sx: { width: '100%', minWidth: 380, mt: 0.5 },
+                      },
+                      listbox: {
+                        showCost: showProductCostInDropdown,
+                        onToggleCost: () => setShowProductCostInDropdown((prev) => !prev),
+                      },
+                    }}
                     filterOptions={(options, { inputValue }) => {
                       const q = inputValue.toLowerCase().trim();
                       if (!q) return options;
                       return options.filter(o =>
-                        (o.pro_title || '').toLowerCase().startsWith(q) ||
-                        (o.pro_code || '').toLowerCase().startsWith(q)
+                        (o.pro_title || '').toLowerCase().includes(q) ||
+                        (o.pro_code || '').toLowerCase().includes(q)
                       );
                     }}
-                    renderOption={(props, option) => {
-                      const { key, ...optionProps } = props;
-                      return (
-                        <li key={key} {...optionProps}>
-                          <Typography sx={{ fontWeight: 500, fontSize: '0.875rem' }}>{option.pro_title}</Typography>
-                        </li>
-                      );
-                    }}
+                    renderOption={renderQuoteProductOption}
                     value={formSelectedProduct}
                     onChange={(event, newValue) => handleProductSelect(newValue)}
                     isOptionEqualToValue={(option, value) => option.pro_id === value?.pro_id}
@@ -1781,6 +2087,25 @@ function QuotationsPageContent() {
                         }}
                       />
                     )}
+                  />
+                </Box>
+
+                <Box>
+                  <Typography variant="caption" sx={{ mb: 0.75, display: 'block', fontWeight: 700, color: '#64748b', letterSpacing: '0.04em' }}>
+                    SIZE
+                  </Typography>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    placeholder="Size"
+                    value={productFormData.size || ''}
+                    onChange={(e) => setProductFormData(prev => ({ ...prev, size: e.target.value }))}
+                    onFocus={(e) => e.target.select()}
+                    sx={{
+                      bgcolor: 'white',
+                      '& .MuiOutlinedInput-root': { height: 40 },
+                      '& .MuiInputBase-input': { fontWeight: 600, textAlign: 'center', px: 0.5 },
+                    }}
                   />
                 </Box>
 
@@ -1912,8 +2237,9 @@ function QuotationsPageContent() {
                       <TableCell sx={{ fontWeight: 'bold', color: 'white' }}>S. No</TableCell>
                       <TableCell sx={{ fontWeight: 'bold', color: 'white' }}>Store</TableCell>
                       <TableCell sx={{ fontWeight: 'bold', color: 'white' }}>Product</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 'bold', color: 'white' }}>Qty</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 'bold', color: 'white' }}>Sale Price</TableCell>
+                      <TableCell align="center" sx={{ fontWeight: 'bold', color: 'white', width: 95 }}>Size</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 'bold', color: 'white', width: 95 }}>Qty</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 'bold', color: 'white', width: 115 }}>Sale Price</TableCell>
                       <TableCell align="right" sx={{ fontWeight: 'bold', color: 'white' }}>Amount</TableCell>
                       <TableCell align="center" sx={{ fontWeight: 'bold', color: 'white' }}>Delete</TableCell>
                     </TableRow>
@@ -1923,10 +2249,37 @@ function QuotationsPageContent() {
                       <TableRow key={row.id} sx={{ '&:hover': { bgcolor: '#f8f9fa' } }}>
                         <TableCell>{index + 1}</TableCell>
                         <TableCell>{row.store_name || '-'}</TableCell>
-                        <TableCell>{row.pro_title}</TableCell>
-                        <TableCell align="right">{row.quantity}</TableCell>
-                        <TableCell align="right">{fmtAmt(row.rate)}</TableCell>
-                        <TableCell align="right">{fmtAmt(row.amount)}</TableCell>
+                        <TableCell sx={{ fontWeight: 600 }}>{row.pro_title}</TableCell>
+                        <TableCell align="center">
+                          <TextField
+                            size="small"
+                            value={row.size || ''}
+                            onChange={(e) => handleUpdateTableRow(row.id, 'size', e.target.value)}
+                            placeholder="—"
+                            sx={{ width: 80, '& .MuiInputBase-input': { py: 0.4, px: 0.75, textAlign: 'center', fontSize: '0.8125rem' } }}
+                          />
+                        </TableCell>
+                        <TableCell align="right">
+                          <TextField
+                            size="small"
+                            type="number"
+                            value={row.quantity}
+                            onChange={(e) => handleUpdateTableRow(row.id, 'quantity', e.target.value)}
+                            inputProps={{ step: 'any' }}
+                            sx={{ width: 80, '& .MuiInputBase-input': { py: 0.4, px: 0.75, textAlign: 'right', fontSize: '0.8125rem', fontWeight: 700 } }}
+                          />
+                        </TableCell>
+                        <TableCell align="right">
+                          <TextField
+                            size="small"
+                            type="number"
+                            value={row.rate}
+                            onChange={(e) => handleUpdateTableRow(row.id, 'rate', e.target.value)}
+                            inputProps={{ step: 'any' }}
+                            sx={{ width: 100, '& .MuiInputBase-input': { py: 0.4, px: 0.75, textAlign: 'right', fontSize: '0.8125rem', fontWeight: 700 } }}
+                          />
+                        </TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 700 }}>{fmtAmt(row.amount)}</TableCell>
                         <TableCell align="center">
                           <IconButton size="small" color="error" onClick={() => handleRemoveProductFromTable(row.id)}>
                             <DeleteIcon fontSize="small" />
@@ -1936,7 +2289,7 @@ function QuotationsPageContent() {
                     ))}
                     {productTableData.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                        <TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                           No products added yet
                         </TableCell>
                       </TableRow>
@@ -1945,7 +2298,7 @@ function QuotationsPageContent() {
                 </Table>
               </TableContainer>
 
-              {/* Notes + quotation summary */}
+              {/* Charges, Transport & Notes + Quotation Summary */}
               <Box
                 sx={{
                   display: 'grid',
@@ -1955,45 +2308,99 @@ function QuotationsPageContent() {
                   mt: 0.5,
                 }}
               >
-                <Box
-                  sx={{
-                    p: 2,
-                    borderRadius: 2,
-                    border: '1px solid #e2e8f0',
-                    bgcolor: '#fff',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    minHeight: 220,
-                  }}
-                >
-                  <Typography sx={{ fontSize: '0.6875rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em', textTransform: 'uppercase', mb: 1.25 }}>
-                    Notes & Reference
-                  </Typography>
-                  <TextField
-                    fullWidth
-                    multiline
-                    minRows={5}
-                    placeholder="Add terms, delivery notes, or customer reference for this quotation..."
-                    value={paymentData.notes}
-                    onChange={(e) => handlePaymentDataChange('notes', e.target.value)}
+                <Stack spacing={2}>
+                  {/* Labour & Delivery Charges (standalone quotation — no transporter/ledger/payment) */}
+                  <Box
                     sx={{
-                      flex: 1,
-                      '& .MuiOutlinedInput-root': {
-                        height: '100%',
-                        alignItems: 'flex-start',
-                        borderRadius: 1.5,
-                        bgcolor: '#f8fafc',
-                        fontSize: '0.875rem',
-                        '& fieldset': { borderColor: '#e2e8f0' },
-                        '&:hover fieldset': { borderColor: '#cbd5e1' },
-                        '&.Mui-focused fieldset': { borderColor: BRAND.supporting.periwinkle },
-                      },
+                      p: 2,
+                      borderRadius: 2,
+                      border: '1px solid #e2e8f0',
+                      bgcolor: '#fff',
                     }}
-                  />
-                  <Typography sx={{ mt: 1.25, fontSize: '0.75rem', color: '#94a3b8' }}>
-                    {productTableData.length} item{productTableData.length === 1 ? '' : 's'} in this quotation
-                  </Typography>
-                </Box>
+                  >
+                    <Typography sx={{ fontSize: '0.6875rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em', textTransform: 'uppercase', mb: 1.5 }}>
+                      Charges &amp; Labour
+                    </Typography>
+
+                    <Grid container spacing={1.5}>
+                      <Grid item xs={12} sm={6}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          type="number"
+                          label="Labour Charges"
+                          placeholder="0"
+                          value={paymentData.labour || ''}
+                          onChange={(e) => handlePaymentDataChange('labour', e.target.value)}
+                          onFocus={(e) => e.target.select()}
+                          inputProps={{ step: 'any' }}
+                          InputProps={{
+                            startAdornment: <InputAdornment position="start"><Typography sx={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 700 }}>PKR</Typography></InputAdornment>,
+                          }}
+                          sx={{ bgcolor: '#f8fafc', '& .MuiInputBase-input': { fontWeight: 700, textAlign: 'right' } }}
+                        />
+                      </Grid>
+                      <Grid item xs={12} sm={6}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          type="number"
+                          label="Delivery Charges"
+                          placeholder="0"
+                          value={paymentData.deliveryCharges || ''}
+                          onChange={(e) => handlePaymentDataChange('deliveryCharges', e.target.value)}
+                          onFocus={(e) => e.target.select()}
+                          inputProps={{ step: 'any' }}
+                          InputProps={{
+                            startAdornment: <InputAdornment position="start"><Typography sx={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 700 }}>PKR</Typography></InputAdornment>,
+                          }}
+                          sx={{ bgcolor: '#f8fafc', '& .MuiInputBase-input': { fontWeight: 700, textAlign: 'right' } }}
+                        />
+                      </Grid>
+                    </Grid>
+                  </Box>
+
+                  {/* Notes & Reference */}
+                  <Box
+                    sx={{
+                      p: 2,
+                      borderRadius: 2,
+                      border: '1px solid #e2e8f0',
+                      bgcolor: '#fff',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      flex: 1,
+                    }}
+                  >
+                    <Typography sx={{ fontSize: '0.6875rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em', textTransform: 'uppercase', mb: 1.25 }}>
+                      Notes &amp; Reference
+                    </Typography>
+                    <TextField
+                      fullWidth
+                      multiline
+                      minRows={3}
+                      placeholder="Add terms, delivery notes, or customer reference for this quotation..."
+                      value={paymentData.notes}
+                      onChange={(e) => handlePaymentDataChange('notes', e.target.value)}
+                      sx={{
+                        flex: 1,
+                        '& .MuiOutlinedInput-root': {
+                          height: '100%',
+                          alignItems: 'flex-start',
+                          borderRadius: 1.5,
+                          bgcolor: '#f8fafc',
+                          fontSize: '0.875rem',
+                          '& fieldset': { borderColor: '#e2e8f0' },
+                          '&:hover fieldset': { borderColor: '#cbd5e1' },
+                          '&.Mui-focused fieldset': { borderColor: BRAND.supporting.periwinkle },
+                        },
+                      }}
+                    />
+                    <Typography sx={{ mt: 1.25, fontSize: '0.75rem', color: '#94a3b8' }}>
+                      {productTableData.length} item{productTableData.length === 1 ? '' : 's'} in this quotation
+                    </Typography>
+                  </Box>
+                </Stack>
 
                 <Box
                   sx={{
@@ -2022,23 +2429,19 @@ function QuotationsPageContent() {
                       </Typography>
                     </Box>
 
-                    {(parseFloat(paymentData.labour) || 0) > 0 && (
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 0.25 }}>
-                        <Typography sx={{ fontSize: '0.875rem', color: '#475569', fontWeight: 600 }}>Labour</Typography>
-                        <Typography sx={{ fontWeight: 700, fontSize: '0.9375rem', color: '#1e293b', fontFamily: 'ui-monospace, monospace' }}>
-                          {fmtAmt(paymentData.labour)}
-                        </Typography>
-                      </Box>
-                    )}
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 0.25 }}>
+                      <Typography sx={{ fontSize: '0.875rem', color: '#475569', fontWeight: 600 }}>Labour Charges</Typography>
+                      <Typography sx={{ fontWeight: 700, fontSize: '0.9375rem', color: '#1e293b', fontFamily: 'ui-monospace, monospace' }}>
+                        {fmtAmt(paymentData.labour || 0)}
+                      </Typography>
+                    </Box>
 
-                    {(parseFloat(paymentData.deliveryCharges) || 0) + calculateTransportTotal() > 0 && (
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 0.25 }}>
-                        <Typography sx={{ fontSize: '0.875rem', color: '#475569', fontWeight: 600 }}>Shipping / Transport</Typography>
-                        <Typography sx={{ fontWeight: 700, fontSize: '0.9375rem', color: '#1e293b', fontFamily: 'ui-monospace, monospace' }}>
-                          {fmtAmt((parseFloat(paymentData.deliveryCharges) || 0) + calculateTransportTotal())}
-                        </Typography>
-                      </Box>
-                    )}
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 0.25 }}>
+                      <Typography sx={{ fontSize: '0.875rem', color: '#475569', fontWeight: 600 }}>Delivery Charges</Typography>
+                      <Typography sx={{ fontWeight: 700, fontSize: '0.9375rem', color: '#1e293b', fontFamily: 'ui-monospace, monospace' }}>
+                        {fmtAmt(paymentData.deliveryCharges || 0)}
+                      </Typography>
+                    </Box>
 
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, py: 0.25 }}>
                       <Typography sx={{ fontSize: '0.875rem', color: '#475569', fontWeight: 600 }}>Discount</Typography>
@@ -2284,10 +2687,13 @@ function QuotationsPageContent() {
                       { label: 'Quote #', align: 'left' },
                       { label: 'Customer', align: 'left' },
                       { label: 'Items', align: 'left' },
-                      { label: 'Reference', align: 'left' },
-                      { label: 'Total', align: 'right' },
+                      { label: 'Labour', align: 'right' },
+                      { label: 'Delivery', align: 'right' },
                       { label: 'Discount', align: 'right' },
+                      { label: 'Quoted Total', align: 'right' },
+                      { label: 'Reference', align: 'left' },
                       { label: 'Date', align: 'center' },
+                      { label: 'Created By', align: 'left' },
                       { label: 'Actions', align: 'center' },
                     ].map((col) => (
                       <TableCell key={col.label} align={col.align} sx={QUOTE_EXCEL_HEAD_SX}>{col.label}</TableCell>
@@ -2297,7 +2703,7 @@ function QuotationsPageContent() {
                 <TableBody>
                   {sortedQuotations.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
+                      <TableCell colSpan={11} align="center" sx={{ py: 6 }}>
                         <DescriptionIcon sx={{ fontSize: 48, color: '#cbd5e1', mb: 1 }} />
                         <Typography sx={{ fontWeight: 600, color: '#64748b' }}>
                           {sales.filter((s) => s.bill_type === 'QUOTATION').length === 0 ? 'No quotations yet' : 'No quotations match your filters'}
@@ -2311,7 +2717,7 @@ function QuotationsPageContent() {
                     sortedQuotations.map((sale, rowIndex) => (
                       <TableRow
                         key={sale.sale_id}
-                        onClick={() => handleOpenCustomerLedger(sale)}
+                        onClick={() => handleViewReceipt(sale)}
                         sx={{
                           bgcolor: rowIndex % 2 === 0 ? '#ffffff' : '#f8fafc',
                           '&:hover': { bgcolor: BRAND.tint.periwinkle },
@@ -2319,22 +2725,32 @@ function QuotationsPageContent() {
                         }}
                       >
                         <TableCell sx={{ fontWeight: 700, color: BRAND.text.periwinkle, whiteSpace: 'nowrap' }}>
-                          #{sale.sale_id}
+                          QT-{sale.sale_id}
                         </TableCell>
                         <TableCell sx={{ fontWeight: 600, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {sale.customer?.cus_name || 'N/A'}
                         </TableCell>
                         <TableCell sx={{ minWidth: 180, maxWidth: 280 }}>{renderQuotationLineItemsCell(sale)}</TableCell>
+                        <TableCell sx={QUOTE_NUM_CELL_SX}>{fmtAmt(sale.labour_charges || 0)}</TableCell>
+                        <TableCell sx={QUOTE_NUM_CELL_SX}>{fmtAmt(sale.shipping_amount || 0)}</TableCell>
+                        <TableCell sx={QUOTE_NUM_CELL_SX}>{fmtAmt(sale.discount || 0)}</TableCell>
+                        <TableCell sx={{ ...QUOTE_NUM_CELL_SX, fontWeight: 800, color: '#1e293b' }}>{fmtAmt(sale.total_amount)}</TableCell>
                         <TableCell sx={{ color: '#64748b', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {sale.reference || '—'}
                         </TableCell>
-                        <TableCell sx={{ ...QUOTE_NUM_CELL_SX, fontWeight: 700, color: '#1e293b' }}>{fmtAmt(sale.total_amount)}</TableCell>
-                        <TableCell sx={QUOTE_NUM_CELL_SX}>{fmtAmt(sale.discount)}</TableCell>
                         <TableCell align="center" sx={{ color: '#64748b', whiteSpace: 'nowrap' }}>
                           {formatDatePK(sale.created_at) || '—'}
                         </TableCell>
+                        <TableCell sx={{ color: '#64748b', whiteSpace: 'nowrap', fontSize: '0.78rem' }}>
+                          {getCreatedByName(sale) || '—'}
+                        </TableCell>
                         <TableCell align="center" sx={{ p: 0.4, whiteSpace: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
                           <Stack direction="row" spacing={0} justifyContent="center">
+                            <Tooltip title="Share on WhatsApp">
+                              <IconButton size="small" sx={{ color: '#16a34a', p: 0.4 }} onClick={() => handleShareWhatsApp(sale)}>
+                                <WhatsAppIcon sx={{ fontSize: 17 }} />
+                              </IconButton>
+                            </Tooltip>
                             <Tooltip title="Convert to Sale">
                               <IconButton size="small" sx={{ color: BRAND.text.green, p: 0.4 }} onClick={() => router.push(`/dashboard/sales?view=create&quotationId=${sale.sale_id}`)}>
                                 <ReceiptLongIcon sx={{ fontSize: 17 }} />
@@ -2430,7 +2846,7 @@ function QuotationsPageContent() {
           <Box>
             <Typography variant="h6" sx={{ fontWeight: 800 }}>Quotation Preview</Typography>
             <Typography variant="caption" sx={{ opacity: 0.9 }}>
-              {currentBillData ? `#${currentBillData.sale_id}` : ''} · Valid price estimate
+              {currentBillData ? `QT-${currentBillData.sale_id}` : ''} · Valid price estimate
             </Typography>
           </Box>
           <IconButton onClick={() => setReceiptDialogOpen(false)} size="small" sx={{ color: '#fff' }}>
@@ -2439,92 +2855,185 @@ function QuotationsPageContent() {
         </DialogTitle>
         <DialogContent dividers sx={{ bgcolor: '#f8fafc', p: { xs: 2, md: 3 } }}>
           {currentBillData && (
-            <Paper elevation={0} sx={{ p: { xs: 2, md: 3 }, borderRadius: 2, border: '1px solid #e2e8f0', bgcolor: '#fff' }}>
-              <Box sx={{ textAlign: 'center', mb: 3, pb: 2, borderBottom: `3px solid ${BRAND.supporting.periwinkle}` }}>
-                <Typography sx={{ fontWeight: 900, fontSize: '1.25rem', color: '#1e293b' }}>{COMPANY.name}</Typography>
-                <Typography sx={{ fontSize: '0.875rem', color: '#64748b', direction: 'rtl' }}>{COMPANY.nameUr}</Typography>
-                <Typography sx={{ fontSize: '0.8125rem', color: '#64748b', mt: 0.5 }}>{COMPANY.address}</Typography>
-                <Chip
-                  label="QUOTATION"
+            <Paper
+              id="quotation-receipt-preview"
+              elevation={0}
+              sx={{
+                p: { xs: 2.5, md: 3.5 },
+                borderRadius: 2,
+                border: '1px solid #cbd5e1',
+                borderTop: `5px solid ${BRAND.supporting.periwinkle}`,
+                bgcolor: '#ffffff',
+                color: '#0f172a',
+              }}
+            >
+              <Box sx={{ textAlign: 'center', mb: 2.5, pb: 2, borderBottom: '2px solid #e2e8f0' }}>
+                <Typography sx={{ fontWeight: 900, fontSize: '1.35rem', color: '#0f172a', direction: 'rtl', lineHeight: 1.3 }}>
+                  {COMPANY.nameUr}
+                </Typography>
+                <Typography sx={{ fontWeight: 800, fontSize: '1rem', color: '#1e293b', letterSpacing: '0.03em', mt: 0.25 }}>
+                  {COMPANY.name}
+                </Typography>
+                <Typography sx={{ fontSize: '0.8rem', color: '#475569', mt: 0.35 }}>{COMPANY.address}</Typography>
+                {COMPANY.phones?.length > 0 && (
+                  <Typography sx={{ fontSize: '0.8rem', color: '#334155', fontWeight: 700, mt: 0.25 }}>
+                    Ph: {COMPANY.phones.join(' | ')}
+                  </Typography>
+                )}
+                <Box
                   sx={{
-                    mt: 1.5,
-                    bgcolor: BRAND.tint.periwinkle,
-                    color: BRAND.text.periwinkle,
+                    display: 'inline-block',
+                    mt: 1.25,
+                    px: 2,
+                    py: 0.5,
+                    borderRadius: '999px',
+                    backgroundColor: '#eef2ff',
+                    color: '#3730a3',
                     fontWeight: 800,
-                    letterSpacing: '0.08em',
+                    fontSize: '0.75rem',
+                    letterSpacing: '0.1em',
+                    border: '1px solid #6366f1',
+                    lineHeight: 1.4,
                   }}
-                />
+                >
+                  PRICE QUOTATION
+                </Box>
               </Box>
 
-              <Grid container spacing={2} sx={{ mb: 2 }}>
-                <Grid item xs={12} sm={6}>
-                  <Typography variant="overline" sx={{ color: '#94a3b8', fontWeight: 700 }}>Customer</Typography>
-                  <Typography sx={{ fontWeight: 700, color: '#1e293b' }}>{currentBillData.customer?.cus_name || 'N/A'}</Typography>
+              <Box
+                sx={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 2,
+                  mb: 2.5,
+                  p: 1.75,
+                  borderRadius: 1.5,
+                  bgcolor: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <Box>
+                  <Typography sx={{ fontSize: '0.6875rem', color: '#64748b', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                    Quotation For
+                  </Typography>
+                  <Typography sx={{ fontWeight: 800, fontSize: '1rem', color: '#0f172a', mt: 0.25 }}>
+                    {currentBillData.customer?.cus_name || 'N/A'}
+                  </Typography>
                   {currentBillData.customer?.cus_phone_no && (
-                    <Typography sx={{ fontSize: '0.8125rem', color: '#64748b' }}>{currentBillData.customer.cus_phone_no}</Typography>
+                    <Typography sx={{ fontSize: '0.8125rem', color: '#475569' }}>
+                      {currentBillData.customer.cus_phone_no}
+                    </Typography>
                   )}
-                </Grid>
-                <Grid item xs={12} sm={6} sx={{ textAlign: { sm: 'right' } }}>
-                  <Typography variant="overline" sx={{ color: '#94a3b8', fontWeight: 700 }}>Quotation Details</Typography>
-                  <Typography sx={{ fontSize: '0.875rem' }}><strong>Quote #:</strong> {currentBillData.sale_id}</Typography>
-                  <Typography sx={{ fontSize: '0.875rem' }}><strong>Date:</strong> {formatDatePK(currentBillData.created_at)}</Typography>
+                  {currentBillData.customer?.cus_address && (
+                    <Typography sx={{ fontSize: '0.8125rem', color: '#64748b' }}>
+                      {currentBillData.customer.cus_address}
+                    </Typography>
+                  )}
+                </Box>
+                <Box sx={{ textAlign: { xs: 'left', sm: 'right' } }}>
+                  <Typography sx={{ fontSize: '0.6875rem', color: '#64748b', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                    Quotation Info
+                  </Typography>
+                  <Typography sx={{ fontSize: '0.875rem', mt: 0.25 }}>
+                    <strong>Quote #:</strong> <span style={{ fontFamily: 'ui-monospace, monospace', fontWeight: 800 }}>QT-{currentBillData.sale_id}</span>
+                  </Typography>
+                  <Typography sx={{ fontSize: '0.875rem' }}>
+                    <strong>Date:</strong> {formatDatePK(currentBillData.created_at)}
+                  </Typography>
                   {currentBillData.reference && (
-                    <Typography sx={{ fontSize: '0.875rem' }}><strong>Ref:</strong> {currentBillData.reference}</Typography>
+                    <Typography sx={{ fontSize: '0.875rem' }}>
+                      <strong>Ref:</strong> {currentBillData.reference}
+                    </Typography>
                   )}
-                </Grid>
-              </Grid>
+                </Box>
+              </Box>
 
-              <TableContainer sx={{ border: '1px solid #e2e8f0', borderRadius: 1.5, mb: 2 }}>
+              <TableContainer sx={{ border: '1px solid #cbd5e1', borderRadius: 1.5, mb: 2.5, overflow: 'hidden' }}>
                 <Table size="small">
                   <TableHead>
-                    <TableRow sx={{ bgcolor: BRAND.tint.periwinkle }}>
-                      <TableCell sx={{ fontWeight: 700, color: BRAND.text.periwinkle }}>#</TableCell>
-                      <TableCell sx={{ fontWeight: 700, color: BRAND.text.periwinkle }}>Item</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 700, color: BRAND.text.periwinkle }}>Qty</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 700, color: BRAND.text.periwinkle }}>Rate</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 700, color: BRAND.text.periwinkle }}>Amount</TableCell>
+                    <TableRow sx={{ bgcolor: '#e8effd' }}>
+                      <TableCell sx={{ fontWeight: 800, color: '#1347c4', fontSize: '0.75rem', textTransform: 'uppercase' }}>#</TableCell>
+                      <TableCell sx={{ fontWeight: 800, color: '#1347c4', fontSize: '0.75rem', textTransform: 'uppercase' }}>Item</TableCell>
+                      <TableCell align="center" sx={{ fontWeight: 800, color: '#1347c4', fontSize: '0.75rem', textTransform: 'uppercase' }}>Size</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 800, color: '#1347c4', fontSize: '0.75rem', textTransform: 'uppercase' }}>Qty</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 800, color: '#1347c4', fontSize: '0.75rem', textTransform: 'uppercase' }}>Rate</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 800, color: '#1347c4', fontSize: '0.75rem', textTransform: 'uppercase' }}>Amount</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {currentBillData.sale_details?.map((detail, index) => (
-                      <TableRow key={index}>
-                        <TableCell>{index + 1}</TableCell>
-                        <TableCell sx={{ fontWeight: 600 }}>{detail.product?.pro_title || 'Item'}</TableCell>
-                        <TableCell align="right">{detail.qnty}</TableCell>
-                        <TableCell align="right">{fmtAmt(detail.unit_rate)}</TableCell>
-                        <TableCell align="right" sx={{ fontWeight: 700 }}>{fmtAmt(detail.total_amount)}</TableCell>
+                      <TableRow key={index} sx={{ bgcolor: index % 2 === 0 ? '#fff' : '#f8fafc' }}>
+                        <TableCell sx={{ color: '#64748b', fontWeight: 600 }}>{index + 1}</TableCell>
+                        <TableCell sx={{ fontWeight: 700, color: '#0f172a' }}>{detail.product?.pro_title || 'Item'}</TableCell>
+                        <TableCell align="center" sx={{ color: '#475569' }}>{detail.size || '—'}</TableCell>
+                        <TableCell align="right" sx={{ fontFamily: 'ui-monospace, monospace', fontWeight: 600 }}>{detail.qnty}</TableCell>
+                        <TableCell align="right" sx={{ fontFamily: 'ui-monospace, monospace' }}>{fmtAmt(detail.unit_rate)}</TableCell>
+                        <TableCell align="right" sx={{ fontFamily: 'ui-monospace, monospace', fontWeight: 800, color: '#0f172a' }}>
+                          {fmtAmt(detail.total_amount)}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
               </TableContainer>
 
-              <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <Box sx={{ minWidth: 240 }}>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}>
-                    <Typography color="text.secondary">Subtotal</Typography>
-                    <Typography>{fmtAmt(parseFloat(currentBillData.total_amount || 0) + parseFloat(currentBillData.discount || 0))}</Typography>
+              {(() => {
+                const { totalAmount, discountAmount, shippingAmount, labourAmount, itemsSubtotal } = getQuotationPrintTotals(currentBillData);
+                return (
+                  <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <Box sx={{ minWidth: 270, p: 1.75, borderRadius: 1.5, bgcolor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.4 }}>
+                        <Typography sx={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Items Subtotal</Typography>
+                        <Typography sx={{ fontWeight: 700, fontFamily: 'ui-monospace, monospace' }}>{fmtAmt(itemsSubtotal)}</Typography>
+                      </Box>
+                      {labourAmount > 0 && (
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.4 }}>
+                          <Typography sx={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Labour Charges</Typography>
+                          <Typography sx={{ fontWeight: 700, fontFamily: 'ui-monospace, monospace' }}>{fmtAmt(labourAmount)}</Typography>
+                        </Box>
+                      )}
+                      {shippingAmount > 0 && (
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.4 }}>
+                          <Typography sx={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Delivery Charges</Typography>
+                          <Typography sx={{ fontWeight: 700, fontFamily: 'ui-monospace, monospace' }}>{fmtAmt(shippingAmount)}</Typography>
+                        </Box>
+                      )}
+                      {discountAmount > 0 && (
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.4 }}>
+                          <Typography sx={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Discount</Typography>
+                          <Typography sx={{ fontWeight: 700, color: '#dc2626', fontFamily: 'ui-monospace, monospace' }}>-{fmtAmt(discountAmount)}</Typography>
+                        </Box>
+                      )}
+                      <Divider sx={{ my: 1, borderColor: '#cbd5e1' }} />
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 0.35 }}>
+                        <Typography sx={{ fontWeight: 900, fontSize: '0.95rem', color: '#3730a3' }}>Quoted Total</Typography>
+                        <Typography sx={{ fontWeight: 900, fontSize: '1.2rem', color: '#3730a3', fontFamily: 'ui-monospace, monospace' }}>
+                          PKR {fmtAmt(totalAmount)}
+                        </Typography>
+                      </Box>
+                    </Box>
                   </Box>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}>
-                    <Typography color="text.secondary">Discount</Typography>
-                    <Typography>{fmtAmt(currentBillData.discount)}</Typography>
-                  </Box>
-                  <Divider sx={{ my: 1 }} />
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}>
-                    <Typography sx={{ fontWeight: 800, color: BRAND.text.periwinkle }}>Quoted Total</Typography>
-                    <Typography sx={{ fontWeight: 800, fontSize: '1.125rem', color: BRAND.text.periwinkle }}>{fmtAmt(currentBillData.total_amount)}</Typography>
-                  </Box>
-                </Box>
-              </Box>
+                );
+              })()}
 
-              <Typography sx={{ mt: 3, fontSize: '0.75rem', color: '#94a3b8', textAlign: 'center', fontStyle: 'italic' }}>
-                This is a quotation only. Prices and availability may change until converted to a sale.
+              <Typography sx={{ mt: 2.5, pt: 1.5, borderTop: '1px dashed #cbd5e1', fontSize: '0.75rem', color: '#64748b', textAlign: 'center', fontStyle: 'italic' }}>
+                This is a price quotation only (not a final bill). Prices and availability are subject to confirmation.
               </Typography>
             </Paper>
           )}
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2, bgcolor: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
+        <DialogActions sx={{ px: 3, py: 2, bgcolor: '#f8fafc', borderTop: '1px solid #e2e8f0', gap: 1 }}>
           <Button onClick={() => setReceiptDialogOpen(false)} sx={{ color: '#64748b' }}>Close</Button>
+          <Button
+            onClick={() => handleShareWhatsApp(currentBillData)}
+            disabled={isSendingWhatsApp}
+            startIcon={isSendingWhatsApp ? <CircularProgress size={16} sx={{ color: '#fff' }} /> : <WhatsAppIcon />}
+            variant="contained"
+            sx={{ bgcolor: '#16a34a', '&:hover': { bgcolor: '#15803d' } }}
+          >
+            {isSendingWhatsApp ? 'Sending...' : 'WhatsApp'}
+          </Button>
           <Button onClick={() => handlePrintBill('A4')} startIcon={<PrintIcon />} variant="outlined" sx={{ borderColor: BRAND.supporting.periwinkle, color: BRAND.text.periwinkle }}>
             Print A4
           </Button>

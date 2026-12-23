@@ -888,7 +888,7 @@ export async function POST(request) {
           total_amount: computedTotal,
           discount: parseFloat(discount || 0),
           payment: parseFloat(payment || 0),
-          payment_type,
+          payment_type: payment_type || 'CASH',
           debit_account_id: debit_account_id || null,
           credit_account_id: credit_account_id || null,
           loader_id: loader_id || null,

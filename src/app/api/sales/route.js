@@ -225,19 +225,10 @@ function accountOpeningBalance(account) {
 function getSaleLedgerWhere(id) {
   return {
     bill_no: String(id),
-    AND: [
-      {
-        OR: [
-          { ledger_type: null },
-          { ledger_type: { notIn: ['Purchase', 'Purchase Return', 'Sale Return', 'Payment', 'Expense', 'Transfer'] } },
-        ],
-      },
-      {
-        OR: [
-          { trnx_type: null },
-          { trnx_type: { notIn: ['PURCHASE', 'PURCHASE_RETURN', 'SALE_RETURN'] } },
-        ],
-      },
+    trnx_type: { notIn: ['PURCHASE', 'PURCHASE_RETURN', 'SALE_RETURN'] },
+    OR: [
+      { ledger_type: null },
+      { ledger_type: { notIn: ['Purchase', 'Purchase Return', 'Sale Return', 'Payment', 'Expense', 'Transfer'] } },
     ],
   };
 }
@@ -3339,6 +3330,7 @@ export async function DELETE(request) {
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id') ? parseInt(searchParams.get('id')) : null;
+    const expectedBillType = searchParams.get('bill_type');
 
     if (!id) {
       return NextResponse.json({ error: 'Sale ID is required' }, { status: 400 });
@@ -3365,10 +3357,16 @@ export async function DELETE(request) {
         throw new Error('Sale not found');
       }
 
+      if (expectedBillType && existingSale.bill_type !== expectedBillType) {
+        throw new Error(`Bill #${id} is type ${existingSale.bill_type}, not ${expectedBillType}`);
+      }
+
+      const isQuotation = existingSale.bill_type === 'QUOTATION';
+
       // Restore store stock quantities
       // Only restore if it wasn't a QUOTATION or ORDER-like type (which don't deduct stock)
       const shouldRestoreStock =
-        existingSale.bill_type !== 'QUOTATION' &&
+        !isQuotation &&
         existingSale.bill_type !== 'ORDER' &&
         existingSale.bill_type !== 'ORDER_TRASH';
 
@@ -3379,45 +3377,48 @@ export async function DELETE(request) {
         await Promise.all(stockRestorePromises);
       }
 
-      // Get all ledger entries associated with this sale/order before deleting them (never touch Purchase / Return rows)
-      const oldLedgerEntries = await tx.ledger.findMany({
-        where: getSaleLedgerWhere(id)
-      });
-
-      ledgerRemovedOnSaleDelete = oldLedgerEntries;
-      oldLedgerEntries.forEach(entry => affectedCusIds.add(entry.cus_id));
-
-      saleLog(`🗑️ DELETING SALE/ORDER: Reversing balances for ${oldLedgerEntries.length} ledger entries`);
-
-      // Call prepareLedgerDeletion to re-link subsequent entries
-      await prepareLedgerDeletion(tx, id);
-
-      // Delete ledger entries for this sale only
-      await tx.ledger.deleteMany({
-        where: getSaleLedgerWhere(id)
-      });
-
-      const ledgerLeft = await tx.ledger.count({
-        where: getSaleLedgerWhere(id),
-      });
-      if (ledgerLeft > 0) {
-        throw new Error(`Ledger cleanup incomplete for sale #${id}`);
-      }
-
-      // Reverse loader balance
-      if (existingSale.loader_id && parseFloat(existingSale.shipping_amount || 0) > 0) {
-        await tx.loader.update({
-          where: { loader_id: existingSale.loader_id },
-          data: { loader_balance: { decrement: parseFloat(existingSale.shipping_amount || 0) } }
+      // Quotations are standalone estimates — NEVER touch ledger, loader, or account balances on delete
+      if (!isQuotation) {
+        // Get all ledger entries associated with this sale/order before deleting them (never touch Purchase / Return rows)
+        const oldLedgerEntries = await tx.ledger.findMany({
+          where: getSaleLedgerWhere(id)
         });
-      }
 
-      // Reverse sundry debtors balance
-      if (existingSale.loader_id && specialAccounts?.sundryDebtors && parseFloat(existingSale.shipping_amount || 0) > 0) {
-        await tx.customer.update({
-          where: { cus_id: specialAccounts.sundryDebtors.cus_id },
-          data: { cus_balance: { increment: parseFloat(existingSale.shipping_amount || 0) } }
+        ledgerRemovedOnSaleDelete = oldLedgerEntries;
+        oldLedgerEntries.forEach(entry => affectedCusIds.add(entry.cus_id));
+
+        saleLog(`🗑️ DELETING SALE/ORDER: Reversing balances for ${oldLedgerEntries.length} ledger entries`);
+
+        // Call prepareLedgerDeletion to re-link subsequent entries
+        await prepareLedgerDeletion(tx, id);
+
+        // Delete ledger entries for this sale only
+        await tx.ledger.deleteMany({
+          where: getSaleLedgerWhere(id)
         });
+
+        const ledgerLeft = await tx.ledger.count({
+          where: getSaleLedgerWhere(id),
+        });
+        if (ledgerLeft > 0) {
+          throw new Error(`Ledger cleanup incomplete for sale #${id}`);
+        }
+
+        // Reverse loader balance
+        if (existingSale.loader_id && parseFloat(existingSale.shipping_amount || 0) > 0) {
+          await tx.loader.update({
+            where: { loader_id: existingSale.loader_id },
+            data: { loader_balance: { decrement: parseFloat(existingSale.shipping_amount || 0) } }
+          });
+        }
+
+        // Reverse sundry debtors balance
+        if (existingSale.loader_id && specialAccounts?.sundryDebtors && parseFloat(existingSale.shipping_amount || 0) > 0) {
+          await tx.customer.update({
+            where: { cus_id: specialAccounts.sundryDebtors.cus_id },
+            data: { cus_balance: { increment: parseFloat(existingSale.shipping_amount || 0) } }
+          });
+        }
       }
 
       // Delete sale details (cascade should handle this, but being explicit)
