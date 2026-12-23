@@ -8960,8 +8960,8 @@ function SalesPageContent() {
                 {/* Left Side: Customer Details */}
                 <Box sx={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', pr: 3, alignItems: 'flex-start' }}>
                   <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.75, flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Customer Name:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '1.05rem', color: '#0f172a', whiteSpace: 'nowrap' }}>
+                    <Typography variant="body2" sx={{ color: '#1e293b', fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>Customer Name:</Typography>
+                    <Typography variant="body2" sx={{ fontWeight: 900, fontSize: '1.18rem', color: '#000000', letterSpacing: '0.01em', whiteSpace: 'nowrap' }}>
                       {currentBillData.customer ? `${currentBillData.customer.cus_name}${currentBillData.customer.name_urdu ? ' ' + currentBillData.customer.name_urdu : ''}` : 'N/A'}
                     </Typography>
                   </Box>
@@ -9444,8 +9444,8 @@ function SalesPageContent() {
                   {/* Left Side: Customer Details */}
                   <Box sx={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', pr: 2, alignItems: 'flex-start' }}>
                     <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.75, flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Customer Name:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '1rem', color: '#0f172a', whiteSpace: 'nowrap' }}>
+                      <Typography variant="body2" sx={{ color: '#1e293b', fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>Customer Name:</Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 900, fontSize: '1.15rem', color: '#000000', letterSpacing: '0.01em', whiteSpace: 'nowrap' }}>
                         {currentBillData.customer ? `${currentBillData.customer.cus_name}${currentBillData.customer.name_urdu ? ' ' + currentBillData.customer.name_urdu : ''}` : 'N/A'}
                       </Typography>
                     </Box>
@@ -10889,8 +10889,8 @@ function SalesPageContent() {
                 {/* Left Side: Customer Details */}
                 <Box sx={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', pr: 3, alignItems: 'flex-start' }}>
                   <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.75, flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Customer Name:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '1.05rem', color: '#0f172a', whiteSpace: 'nowrap' }}>
+                    <Typography variant="body2" sx={{ color: '#1e293b', fontWeight: 700, flexShrink: 0, whiteSpace: 'nowrap' }}>Customer Name:</Typography>
+                    <Typography variant="body2" sx={{ fontWeight: 900, fontSize: '1.18rem', color: '#000000', letterSpacing: '0.01em', whiteSpace: 'nowrap' }}>
                       {selectedBill.customer ? `${selectedBill.customer.cus_name}${selectedBill.customer.name_urdu ? ' ' + selectedBill.customer.name_urdu : ''}` : 'N/A'}
                     </Typography>
                   </Box>
